@@ -75,7 +75,7 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Section 3 · 3.1–3.3</span></div>
 <h1>Training, hyperparameter tuning and hardware</h1>
-<p class="subtitle">Section 3: choosing the model type and product, organizing training data, managed custom training (prebuilt vs custom containers, worker pools, Spot and reserved capacity), troubleshooting failed training, hyperparameter tuning with Vizier, fine-tuning foundation models, CPU vs GPU vs TPU, and distributed training strategies.</p>
+<p class="subtitle">Section 3: choosing the model type and product, organizing training data, managed custom training (prebuilt vs custom containers, worker pools, Spot and reserved capacity), troubleshooting failed training, hyperparameter tuning with Vizier, fine-tuning foundation models, CPU vs GPU vs TPU, configuring TPU VMs in training jobs (machine types, topologies, PJRT), and distributed training strategies.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
@@ -91,7 +91,7 @@
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (19 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (24 questions)</a></li>
   </ol>
 </nav>
 
@@ -203,6 +203,79 @@
 </table>
 <div class="mn"><strong>"Fits? Data. Doesn't fit? Model."</strong> If one copy fits on one device, scale out with data parallelism; if it doesn't, split the model.</div>
 <div class="warn">More GPUs doesn't fix an input-bound job. If GPUs sit at 30% utilization, fix the data pipeline first. And with data parallelism, scale the learning rate or batch size deliberately: global batch = per-device batch × devices.</div>
+
+<h3>TPUs in custom training jobs</h3>
+<p>A custom training job uses a <strong>TPU VM</strong>: your container runs directly on the host attached to the TPU chips. How you describe the TPU in the <code>WorkerPoolSpec</code> depends on the generation.</p>
+<table>
+  <tr><th>Generation</th><th><code>machineSpec</code> fields</th><th><code>replicaCount</code></th></tr>
+  <tr><td>TPU v2, v3 (older style)</td><td><code>machineType: cloud-tpu</code>, <code>acceleratorType: TPU_V2</code> or <code>TPU_V3</code>, <code>acceleratorCount: 8</code> for a single TPU, or 32 or more (multiples of 32 for v2) for a Pod slice</td><td>1</td></tr>
+  <tr><td>TPU v5e</td><td><code>machineType: ct5lp-hightpu-1t</code>, <code>-4t</code> or <code>-8t</code> (the number is chips per VM), plus <code>tpuTopology</code>. No accelerator type or count</td><td>1</td></tr>
+  <tr><td>TPU v6e (Trillium)</td><td><code>machineType: ct6e-standard-1t</code>, <code>-4t</code> or <code>-8t</code>, plus <code>tpuTopology</code></td><td>1</td></tr>
+  <tr><td>TPU7x (Ironwood)</td><td><code>machineType: tpu7x-standard-4t</code>, plus a 3D <code>tpuTopology</code> such as <code>2x2x4</code></td><td>1</td></tr>
+</table>
+<div class="key">With TPU VMs, a job uses a <strong>single worker pool with <code>replicaCount: 1</code></strong>, even when the topology spans many hosts. The <em>topology</em> sets the slice size; Agent Platform provisions all the VMs in it and runs your container on every host.</div>
+<h4>Topology, chips and VMs (v5e and v6e)</h4>
+<p>The topology is the chip grid: <strong>chips = the product of its dimensions</strong>, and <strong>VMs = chips ÷ chips per VM</strong>. Multi-host slices use the <code>-4t</code> machine type.</p>
+<table>
+  <tr><th>Machine type</th><th>Topology</th><th>Chips</th><th>VMs (hosts)</th><th>Use</th></tr>
+  <tr><td><code>ct5lp-hightpu-1t</code></td><td>1x1</td><td>1</td><td>1</td><td>Small to medium training</td></tr>
+  <tr><td><code>ct5lp-hightpu-4t</code></td><td>2x2</td><td>4</td><td>1</td><td>Small to medium training</td></tr>
+  <tr><td><code>ct5lp-hightpu-8t</code></td><td>2x4</td><td>8</td><td>1</td><td>Small to medium training, single host</td></tr>
+  <tr><td><code>ct5lp-hightpu-4t</code></td><td>2x4</td><td>8</td><td>2</td><td>Small to medium training, multi-host</td></tr>
+  <tr><td><code>ct5lp-hightpu-4t</code></td><td>4x4, 4x8, 8x8, 8x16, 16x16</td><td>16 to 256</td><td>4 to 64</td><td>Large-scale training</td></tr>
+</table>
+<p>TPU v6e uses the same topologies with <code>ct6e-standard-*</code> machine types.</p>
+<pre><code># config.yaml (gcloud ai custom-jobs create --region=REGION --display-name=JOB --config=config.yaml)
+workerPoolSpecs:
+  machineSpec:
+    machineType: ct5lp-hightpu-4t
+    tpuTopology: 2x2
+  replicaCount: 1
+  containerSpec:
+    imageUri: REGION-docker.pkg.dev/PROJECT_ID/REPO/trainer:latest
+
+# Python SDK equivalent
+# job = aiplatform.CustomContainerTrainingJob(display_name="tpu-train", container_uri=IMAGE_URI, ...)
+# job.run(machine_type="ct5lp-hightpu-4t", tpu_topology="2x2")</code></pre>
+<h4>Frameworks, runtime and containers</h4>
+<table>
+  <tr><th>Framework</th><th>TPU requirements</th><th>Containers</th></tr>
+  <tr><td><strong>PyTorch</strong></td><td>PyTorch/XLA (<code>torch_xla[tpu]</code>) matching the <code>torch</code> version. v5e and v6e need PyTorch 2.1+ and the <strong>PJRT</strong> runtime (<code>PJRT_DEVICE=TPU</code>)</td><td>Prebuilt TPU containers or a custom container</td></tr>
+  <tr><td><strong>JAX</strong></td><td><code>jax[tpu]</code>; v5e needs JAX 0.4.6+</td><td>No prebuilt containers: use a custom container</td></tr>
+  <tr><td><strong>TensorFlow</strong></td><td>TPU-specific <code>tensorflow</code> and <code>libtpu.so</code> builds; v5e needs TF 2.15+ and PJRT settings. Not supported for training on v6e</td><td>Prebuilt TPU containers for older generations (none for v5e); custom containers; a TPU Pod base image for Pod slices</td></tr>
+</table>
+<pre><code># Dockerfile for PyTorch on TPU v5e / v6e
+FROM python:3.10
+# PJRT runtime, required on v5e and v6e
+ENV PJRT_DEVICE=TPU
+RUN pip3 install torch~=2.1.0 torch_xla[tpu]~=2.1.0 \
+    -f https://storage.googleapis.com/libtpu-releases/index.html
+COPY trainer.py .
+CMD ["python3", "trainer.py"]</code></pre>
+<ul>
+  <li><strong>PJRT</strong> is the runtime interface PyTorch/XLA, JAX and TensorFlow use to talk to TPUs (it replaced the older XRT runtime in PyTorch/XLA).</li>
+  <li><strong>Multi-host behaviour:</strong> your code runs on every host in the slice. For PyTorch, Agent Platform waits for all hosts before deciding the job is complete. For JAX it watches the first host, so make all hosts finish together (for example with a final collective).</li>
+  <li>TPUs are only in some regions. Custom service accounts, private IP and VPC Service Controls all work with TPU jobs.</li>
+</ul>
+<div class="note">Version minimums, machine types and topology lists change with each TPU generation and release. Check "Configure compute resources for serverless training" and "Training with TPU VMs" for the current tables. For the exam, know the pattern: older generations use accelerator type and count; newer ones use a machine type plus topology, always with one replica.</div>
+<div class="warn">Don't mix the two styles. <code>acceleratorType</code> and <code>acceleratorCount</code> are how you size <code>cloud-tpu</code> (v2/v3) and GPU pools; the documented v5e, v6e and TPU7x configuration uses only the machine type and <code>tpuTopology</code>. And don't set <code>replicaCount</code> to the number of hosts; the topology already determines them.</div>
+
+<h4>TPU slice calculator</h4>
+<p>Pick a machine type and type a topology to see the chips, hosts and the <code>WorkerPoolSpec</code>.</p>
+<div class="card">
+  <div class="tool">
+    <label>Machine type<br><select id="tM">
+      <option value="ct5lp-hightpu-1t|1">ct5lp-hightpu-1t (v5e, 1 chip per VM)</option>
+      <option value="ct5lp-hightpu-4t|4" selected>ct5lp-hightpu-4t (v5e, 4 chips per VM)</option>
+      <option value="ct5lp-hightpu-8t|8">ct5lp-hightpu-8t (v5e, 8 chips per VM)</option>
+      <option value="ct6e-standard-1t|1">ct6e-standard-1t (v6e, 1 chip per VM)</option>
+      <option value="ct6e-standard-4t|4">ct6e-standard-4t (v6e, 4 chips per VM)</option>
+      <option value="ct6e-standard-8t|8">ct6e-standard-8t (v6e, 8 chips per VM)</option>
+    </select></label>
+    <label>Topology<br><input id="tT" type="text" value="2x4"></label>
+  </div>
+  <div class="outbox mono" id="tOut"></div>
+</div>
 
 <!-- ============================================================ -->
 <h2 id="memcalc">4. Accelerator memory calculator</h2>
@@ -319,6 +392,9 @@ details.smp .smp-read { margin:0 14px 12px; }
 <li><strong>Fits on one device → data parallel; doesn't → shard or split the model.</strong></li>
 <li><strong>Low GPU utilization is usually the input pipeline</strong>, not too few GPUs.</li>
 <li><strong>TPUs don't fit custom CUDA ops, float64 or heavy dynamic shapes.</strong></li>
+<li><strong>TPU VM jobs use one worker pool with replicaCount 1</strong>; the topology sets the hosts.</li>
+<li><strong>v2/v3 use accelerator type and count; v5e and later use machine type plus topology.</strong></li>
+<li><strong>PyTorch on TPUs means PyTorch/XLA and PJRT</strong>; JAX has no prebuilt container.</li>
 <li><strong>More parallel trials finish sooner but search less adaptively.</strong></li>
 <li><strong>Use log scale for learning rates</strong> in tuning.</li>
 <li><strong>Full fine-tuning needs ~8× the memory of 16-bit inference</strong>; LoRA and quantization cut it.</li>
@@ -327,7 +403,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (19 questions)</h2>
+<h2 id="quiz">12. Practice quiz (24 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -346,6 +422,8 @@ const picks = [
   ["Cheapest compute for fault-tolerant training", "Spot VMs with checkpointing", "Big discount; interruptions handled by resume.", "Spot VMs without checkpoints"],
   ["Multi-node GPU data parallel job is network-bound", "Reduction Server", "Faster all-reduce.", "More parameter servers"],
   ["Existing Ray code for distributed Python", "Ray on Agent Platform", "Runs Ray workloads managed.", "Rewriting to Beam"],
+  ["Multi-host TPU v5e slice for large-scale training", "ct5lp-hightpu-4t with a multi-host tpuTopology, replicaCount 1", "The topology sets chips and hosts; one worker pool covers them all.", "replicaCount set to the number of hosts"],
+  ["Run PyTorch on TPUs", "PyTorch/XLA with the PJRT runtime", "XLA compiles PyTorch ops for TPUs; PJRT is required on v5e and v6e.", "A CUDA PyTorch build"],
   ["Learning rate search range 1e-5 to 1e-1", "Log scale in the tuning spec", "Explores orders of magnitude evenly.", "Linear scale"],
   ["Need tuning results fast and have budget for many machines", "Higher parallel_trial_count", "Shorter wall-clock time, slightly less adaptive search.", "Sequential trials"]
 ];
@@ -362,6 +440,9 @@ const traps = [
   "<strong>Fits on one device → data parallel; doesn't → shard or split the model.</strong>",
   "<strong>Low GPU utilization is usually the input pipeline</strong>, not too few GPUs.",
   "<strong>TPUs don't fit custom CUDA ops, float64 or heavy dynamic shapes.</strong>",
+  "<strong>TPU VM jobs use one worker pool with replicaCount 1</strong>; the topology sets the hosts.",
+  "<strong>v2/v3 use accelerator type and count; v5e and later use machine type plus topology.</strong>",
+  "<strong>PyTorch on TPUs means PyTorch/XLA and PJRT</strong>; JAX has no prebuilt container.",
   "<strong>More parallel trials finish sooner but search less adaptively.</strong>",
   "<strong>Use log scale for learning rates</strong> in tuning.",
   "<strong>Full fine-tuning needs ~8× the memory of 16-bit inference</strong>; LoRA and quantization cut it.",
@@ -388,6 +469,11 @@ const questions = [
   { q: "How should a learning rate range from 0.00001 to 0.1 be searched in a tuning job?", opts: ["Linear scale", "Fixed value", "Log scale", "Categorical with two values"], a: 2, why: "Log scaling explores orders of magnitude evenly." },
   { q: "Training needs system libraries and a Rust component not in any prebuilt image. What should you use?", opts: ["A custom container pushed to Artifact Registry", "A prebuilt container", "BigQuery ML", "AutoML"], a: 0, why: "Custom containers give full environment control." },
   { q: "Which is a poor fit for TPUs?", opts: ["Large transformer training in JAX", "Large-batch matrix-heavy training", "High-throughput LLM serving", "Models relying on custom CUDA kernels or float64 math"], a: 3, why: "TPUs run XLA-compiled ops in lower precision." },
+  { q: "A team trains on a single TPU v3 device (not a Pod slice) in a custom training job. What acceleratorCount should the worker pool use?", opts: ["1", "4", "16", "8"], a: 3, why: "TPU v2 and v3 use machineType cloud-tpu with acceleratorCount 8 for a single TPU, and 32 or more for Pod slices." },
+  { q: "A job uses machine type ct6e-standard-4t with topology 4x8. How many TPU VMs does the slice span?", opts: ["4", "8", "32", "1"], a: 1, why: "4 × 8 = 32 chips; at 4 chips per VM that's 8 hosts. replicaCount stays 1." },
+  { q: "You want to train a JAX model on TPUs in a custom training job. Which container option is available?", opts: ["A custom container with jax[tpu] installed", "A prebuilt JAX TPU container", "Only the TensorFlow TPU Pod base image", "JAX can't run on Agent Platform TPUs"], a: 0, why: "There are no prebuilt JAX containers; build a custom image with jax[tpu]." },
+  { q: "A multi-host JAX training job on a TPU slice sometimes ends while other hosts are still working. Why, and what helps?", opts: ["TPUs time out after an hour; split the job", "replicaCount is too low; raise it to the number of hosts", "Agent Platform watches the first host to decide completion; end with a collective so all hosts finish together", "JAX doesn't support multi-host"], a: 2, why: "For JAX, job completion follows the first host. A final cross-host collective keeps hosts in step." },
+  { q: "A team plans TensorFlow training on TPU v6e with Agent Platform custom training. What's the issue?", opts: ["TPU v6e needs replicaCount equal to chips", "TPU v6e requires acceleratorType TPU_V6E", "TensorFlow needs a GPU on v6e", "TensorFlow isn't supported for training on v6e in Agent Platform; use JAX or PyTorch/XLA"], a: 3, why: "Starting with v6e, Agent Platform training supports JAX and PyTorch, not TensorFlow." },
   { q: "Which method lets you fine-tune a large open model with far less memory than full fine-tuning?", opts: ["Adding more layers", "Increasing batch size", "LoRA or QLoRA adapters", "Higher learning rate"], a: 2, why: "Only small adapter weights are trained; QLoRA also quantizes the base." }
 ];
 
@@ -401,6 +487,8 @@ const scenarios = [
   {"t": "Model uses a custom CUDA kernel; team considers TPUs to save cost", "diag": "Check op support in XLA.", "cause": "Custom CUDA ops don't run on TPUs.", "fix": "Stay on GPUs, or rewrite the op in XLA-supported form before moving."},
   {"t": "Fine-tuning a 13B model fails to fit on one 80 GB GPU", "diag": "Estimate memory: full training needs about 16 bytes per parameter.", "cause": "Roughly 200+ GB needed for full fine-tuning.", "fix": "LoRA/QLoRA, FSDP across GPUs, or a smaller model."},
   {"t": "Distributed job doubled devices but accuracy dropped", "diag": "Check global batch size and learning rate.", "cause": "Global batch doubled without adjusting the learning rate schedule.", "fix": "Scale the learning rate (with warmup) or keep the global batch constant."},
+  {"t": "PyTorch job on TPU v5e starts but can't find a TPU device, or falls back to CPU", "diag": "Check the container for torch_xla and the runtime environment variables.", "cause": "PyTorch/XLA missing or mismatched with torch, or the PJRT runtime not selected.", "fix": "Install torch_xla[tpu] matching torch (2.1+), set PJRT_DEVICE=TPU in the image, and move tensors to the XLA device."},
+  {"t": "TPU v5e job spec rejected or provisions the wrong slice", "diag": "Compare the WorkerPoolSpec with the v5e configuration table.", "cause": "Mixed styles (acceleratorType/Count with a ct5lp machine type), an unlisted topology, or replicaCount set to the number of hosts.", "fix": "Use machineType ct5lp-hightpu-* with a listed tpuTopology and replicaCount 1."},
   {"t": "Regulators require explanation of each credit decision", "diag": "Review model choice and explanations.", "cause": "Black-box model with no attributions planned.", "fix": "Interpretable model or boosted trees with Explainable AI attributions; document in a model card."}
 ];
 
@@ -433,7 +521,18 @@ const cheat = [
   ["Datastream", "Change data capture into BigQuery"],
   ["Vizier", "Black-box optimization behind tuning jobs"],
   ["Bayesian optimization", "Default tuning algorithm; learns from earlier trials"],
-  ["max_trial_count", "Upper bound on trials (cost)"]
+  ["max_trial_count", "Upper bound on trials (cost)"],
+  ["TPU VM", "Host with attached TPU chips; your container runs on it"],
+  ["cloud-tpu + acceleratorType/Count", "TPU v2/v3 config: 8 for one TPU, 32+ for Pods"],
+  ["ct5lp-hightpu-1t / 4t / 8t", "TPU v5e machine types (chips per VM)"],
+  ["ct6e-standard-1t / 4t / 8t", "TPU v6e (Trillium) machine types"],
+  ["tpu7x-standard-4t", "TPU7x (Ironwood) machine type with 3D topology"],
+  ["tpuTopology", "Chip grid, e.g. 4x4 = 16 chips; sets slice size and hosts"],
+  ["replicaCount for TPU VMs", "Always 1, even for multi-host slices"],
+  ["PJRT", "TPU runtime interface; PJRT_DEVICE=TPU for PyTorch/XLA"],
+  ["PyTorch/XLA (torch_xla)", "Runs PyTorch on TPUs through XLA"],
+  ["libtpu", "TPU runtime library installed in TPU containers"],
+  ["TPU Pod slice", "Multi-host group of TPU chips joined by fast interconnect"]
 ];
 
 const cards = [
@@ -454,7 +553,13 @@ const cards = [
   ["16-bit inference bytes per parameter", "About 2"],
   ["GPU OOM fixes", "Smaller batch, mixed precision, checkpointing, FSDP"],
   ["Doubled devices, accuracy dropped", "Adjust learning rate for global batch"],
-  ["Learning-rate search scale", "Log"]
+  ["Learning-rate search scale", "Log"],
+  ["TPU VM job: replicaCount", "1"],
+  ["v5e / v6e TPU config", "Machine type + tpuTopology"],
+  ["v2 / v3 TPU config", "cloud-tpu + acceleratorType + acceleratorCount"],
+  ["Chips in a 4x8 topology", "32"],
+  ["PyTorch on v5e/v6e runtime", "PJRT (PJRT_DEVICE=TPU)"],
+  ["Prebuilt JAX TPU container?", "None: custom container"]
 ];
 
 
@@ -514,6 +619,18 @@ function mem() {
   $("gOut").innerHTML = out.join("");
 }
 wire([[["gP", "gM", "gG", "gO"], mem]]);
+const tpuTopos = { 1: ["1x1"], 4: ["2x2", "2x4", "4x4", "4x8", "8x8", "8x16", "16x16"], 8: ["2x4"] };
+function tpu() {
+  const [mt, per] = $("tM").value.split("|"), cpv = +per, topo = $("tT").value.trim().toLowerCase();
+  const dims = topo.split("x").map(Number), out = $("tOut");
+  if (dims.length !== 2 || !dims.every(d => Number.isInteger(d) && d > 0)) { out.textContent = "Enter a topology like 2x4."; return; }
+  const chips = dims[0] * dims[1], vms = chips / cpv, ok = tpuTopos[cpv].includes(topo);
+  out.textContent =
+    "Chips: " + chips + "   Hosts (VMs): " + (Number.isInteger(vms) ? vms : "n/a") + (vms > 1 ? "   multi-host" : "   single host") + "\n" +
+    (ok ? "Supported for custom training." : "Not a listed topology for " + mt + ". Listed: " + tpuTopos[cpv].join(", ") + ".") + "\n\n" +
+    "workerPoolSpecs:\n  machineSpec:\n    machineType: " + mt + "\n    tpuTopology: " + topo + "\n  replicaCount: 1\n  containerSpec:\n    imageUri: IMAGE_URI";
+}
+wire([[["tM", "tT"], tpu]]);
 </script>
 </body>
 </html>
