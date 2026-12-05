@@ -142,7 +142,7 @@ compiler.Compiler().compile(pipeline, "pipeline.yaml")
 <h3>Validating data and models</h3>
 <ul>
   <li><strong>Data validation</strong>: schema (types, required columns), ranges, null rates, category values, distribution shifts against training statistics. Stop the pipeline on failure instead of training on bad data.</li>
-  <li><strong>Model validation</strong>: compare the candidate with thresholds and with the current production model, overall <em>and per slice</em> (region, device, demographic group) to catch hidden regressions and fairness issues. Only then register or deploy.</li>
+  <li><strong>Model validation</strong>: compare the candidate with thresholds and with the current production model, overall <em>and per slice</em> (region, device, demographic group) to catch hidden regressions and fairness issues. Only then register or deploy. For fairness specifically, the prebuilt bias components check the data before training and the predictions after it; see <a href="responsible-ai-monitoring.html#bias">data bias vs model bias in a pipeline</a>.</li>
   <li><strong>Infrastructure validation</strong>: the model loads in the serving container and answers within latency limits.</li>
 </ul>
 <h3>Consistent preprocessing between training and serving</h3>

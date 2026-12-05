@@ -75,12 +75,13 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Section 6 · 6.1, 6.2</span></div>
 <h1>Security, responsible AI, explainability and monitoring</h1>
-<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), responsible AI and fairness, Explainable AI methods, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
+<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), responsible AI and fairness, detecting data bias and model bias in pipelines with the managed bias components, Explainable AI methods, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
   <ol>
     <li><a href="#risks">Security, responsible AI and explainability</a></li>
+    <li><a href="#bias">Detecting bias in a pipeline: data bias vs model bias</a></li>
     <li><a href="#monitoring">Monitoring and troubleshooting</a></li>
     <li><a href="#lab">Lab: Model Monitoring and drift</a></li>
     <li><a href="#chooser">"Which control or monitor?" chooser</a></li>
@@ -89,7 +90,7 @@
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (18 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (31 questions)</a></li>
   </ol>
 </nav>
 
@@ -132,7 +133,104 @@
 <div class="warn">These criteria generally can't all be satisfied at once when base rates differ. Choose with domain and legal input, document the choice in the model card, and monitor it.</div>
 
 <!-- ============================================================ -->
-<h2 id="monitoring">2. Monitoring and troubleshooting</h2>
+<h2 id="bias">2. Detecting bias in a pipeline: data bias vs model bias</h2>
+<p>Fairness evaluation on Agent Platform (formerly Vertex AI) splits bias into two kinds, measured at two different points in the workflow. Exam questions often hinge on whether an option covers <em>both</em>, and whether it uses the platform's managed metrics or hand-built logic.</p>
+<table>
+  <tr><th></th><th>Data bias</th><th>Model bias</th></tr>
+  <tr><td>Where it lives</td><td>The raw data and its ground-truth labels, <strong>before training</strong></td><td>The trained model's <strong>predictions</strong>, after training</td></tr>
+  <tr><td>Needs a model?</td><td>No</td><td>Yes: predictions plus ground-truth labels for the same rows</td></tr>
+  <tr><td>Example</td><td>One region has a tenth of the rows, or its historical approvals are much rarer</td><td>The model's recall is lower for one region than another</td></tr>
+  <tr><td>Managed metrics</td><td>Difference in Population Size; Difference in Positive Proportions in True Labels (DPPTL, also called label imbalance)</td><td>Accuracy Difference; Difference in Positive Proportions in Predicted Labels (DPPPL); Recall Difference; Specificity Difference; Difference in Ratio of Error Types</td></tr>
+  <tr><td>Pipeline component</td><td><code>DetectDataBiasOp</code> on the dataset</td><td><code>DetectModelBiasOp</code> on batch prediction output</td></tr>
+</table>
+<div class="analogy">Data bias is a skewed exam syllabus; model bias is a teacher who grades some students more harshly. You can find the first by reading the syllabus. You only find the second by looking at the graded papers.</div>
+
+<h3>The managed bias metrics</h3>
+<p>Every metric compares <strong>slice 1</strong> (the group you're checking) with <strong>slice 2</strong> (a comparison group, by default everything else). In general, a positive value suggests the result favours slice 1, zero means no difference, and a negative value suggests it favours slice 2. Difference in Ratio of Error Types is the exception: its sign shows which kind of error is more common, not who is favoured.</p>
+<table>
+  <tr><th>Metric</th><th>Formula (slice 1 minus slice 2)</th><th>Question it answers</th></tr>
+  <tr><td>Difference in Population Size</td><td>(n₁ − n₂) / (n₁ + n₂)</td><td>Is one group under-represented in the data?</td></tr>
+  <tr><td>DPPTL</td><td>positive labels₁/n₁ − positive labels₂/n₂</td><td>Were historical outcomes already skewed?</td></tr>
+  <tr><td>Accuracy Difference</td><td>(tp+tn)₁/n₁ − (tp+tn)₂/n₂</td><td>Is the model more often right for one group?</td></tr>
+  <tr><td>DPPPL</td><td>(tp+fp)₁/n₁ − (tp+fp)₂/n₂</td><td>Does the model predict "yes" more for one group? (the model-side mirror of DPPTL; related to demographic parity)</td></tr>
+  <tr><td>Recall Difference</td><td>tp₁/(tp+fn)₁ − tp₂/(tp+fn)₂</td><td>Are truly qualified people found equally? (equal opportunity)</td></tr>
+  <tr><td>Specificity Difference</td><td>tn₁/(tn+fp)₁ − tn₂/(tn+fp)₂</td><td>Are true negatives correctly rejected equally?</td></tr>
+  <tr><td>Difference in Ratio of Error Types</td><td>fn₁/fp₁ − fn₂/fp₂</td><td>Does the model make a different <em>mix</em> of errors per group?</td></tr>
+</table>
+<div class="mn"><strong>"Data: size and labels. Model: right, yes, recall, reject, errors."</strong> The two data metrics need no predictions; the five model metrics all come from a confusion matrix per slice.</div>
+
+<h3>Which tool answers which question?</h3>
+<table>
+  <tr><th>Tool</th><th>What it gives you</th><th>What it doesn't</th></tr>
+  <tr><td><code>ModelEvaluationClassificationOp</code> with <code>slicing_specs</code></td><td>Standard <em>performance</em> metrics (AUC, precision, recall, confusion matrix) computed separately for each slice</td><td>No bias metrics comparing slices, and nothing about the training data. Turning per-slice numbers into fairness numbers means writing your own comparison logic</td></tr>
+  <tr><td><code>DetectDataBiasOp</code></td><td>Data bias metrics for each <code>BiasConfig</code> slice, computed from the dataset and its target column</td><td>Anything about the model</td></tr>
+  <tr><td><code>DetectModelBiasOp</code></td><td>Model bias metrics for each <code>BiasConfig</code> slice, computed from batch prediction output and ground truth at one or more thresholds</td><td>Anything about the training data before training</td></tr>
+  <tr><td>Explainable AI feature attributions (and <code>ModelEvaluationFeatureAttributionOp</code>)</td><td>How much each feature influenced predictions</td><td>Whether outcomes differ between groups. A model can be biased through proxy features even when the sensitive feature itself has low attribution</td></tr>
+  <tr><td>TensorFlow Model Analysis (TFMA) and Fairness Indicators</td><td>Open-source sliced and fairness metrics on model outputs; the TFX Evaluator uses TFMA</td><td>Isn't a prebuilt Agent Platform component: you build, containerize and maintain the wrapper, and it evaluates predictions, not the raw training data</td></tr>
+  <tr><td>Model Monitoring</td><td>Skew and drift in production inputs and attributions</td><td>Fairness metrics between groups</td></tr>
+</table>
+
+<h3>Where the components go in a retraining pipeline</h3>
+<ol>
+  <li>Load or create the dataset, then run <strong><code>DetectDataBiasOp</code></strong> on it with the target column and the bias configs.</li>
+  <li>Train the model.</li>
+  <li>Run batch prediction on a labelled evaluation set.</li>
+  <li>Run <strong><code>DetectModelBiasOp</code></strong> on the batch prediction output with the same target column and bias configs. Run <code>ModelEvaluationClassificationOp</code> alongside it for overall and per-slice performance.</li>
+  <li>Gate registration or deployment on the results, as with any other model validation check, and record them in the model card.</li>
+</ol>
+<pre><code>from google.protobuf import json_format
+from google.cloud.aiplatform_v1beta1.types import ModelEvaluation
+from google.cloud.aiplatform_v1.types import ModelEvaluationSlice
+from google_cloud_pipeline_components.preview.model_evaluation import (
+    DetectDataBiasOp, DetectModelBiasOp)
+
+SliceSpec = ModelEvaluationSlice.Slice.SliceSpec
+
+# One BiasConfig per slice to compare: here "segment == student" vs everyone else.
+cfg = ModelEvaluation.BiasConfig(
+    bias_slices=SliceSpec(configs={
+        "segment": SliceSpec.SliceConfig(value=SliceSpec.Value(string_value="student"))}))
+bias_configs = [json_format.MessageToDict(cfg._pb)]
+
+# Before training: data bias on the dataset itself
+data_bias = DetectDataBiasOp(
+    target_field_name="approved",
+    bias_configs=bias_configs,
+    dataset_format="csv",                 # "jsonl" or "csv"
+    dataset_storage_source_uris=["gs://BUCKET/train/*.csv"])
+
+# ... training and batch prediction (JSONL output to Cloud Storage) ...
+
+# After batch prediction: model bias on predictions vs ground truth
+model_bias = DetectModelBiasOp(
+    target_field_name="approved",
+    bias_configs=bias_configs,
+    predictions_format="jsonl",
+    predictions_gcs_source=batch_predict_op.outputs["gcs_output_directory"],
+    thresholds=[0.5])</code></pre>
+<div class="note">These bias components are in the <strong>preview</strong> module of Google Cloud Pipeline Components (GCPC) and run as Dataflow jobs. Import paths, the <code>BiasConfig</code> construction and the output names change between GCPC releases, so check the component reference for your version. For the exam, learn the concepts: two components, two pipeline stages, and one <code>BiasConfig</code> naming the slice feature.</div>
+<div class="warn">"Slice the evaluation by region" isn't the same as "detect bias". Sliced performance metrics show each group's accuracy, but they don't compute standard comparisons between slices and say nothing about the training data. When a question asks for data-level <em>and</em> model-level bias with standardized metrics, look for the option that covers both stages with managed metrics.</div>
+<div class="warn">Low attribution for a sensitive feature doesn't prove a model is fair. Proxies such as postcode, branch or device can carry the same signal. Attribution thresholds aren't a fairness test.</div>
+<div class="key">Data bias is checked on the dataset before training; model bias is checked on predictions after training. On Agent Platform, the managed way to automate both is a pair of bias-detection pipeline components that share one slice definition.</div>
+
+<h3>Two-slice bias calculator</h3>
+<p>Enter a confusion matrix for each slice (true positives, false negatives, false positives and true negatives) to see all seven managed metrics. The defaults reproduce the worked example in Google's documentation, which compares 200 applicants from one state with 100 from another.</p>
+<div class="card">
+  <div class="tool">
+    <label>Slice 1 true positives<input id="b1tp" type="number" min="0" value="50"></label>
+    <label>Slice 2 true positives<input id="b2tp" type="number" min="0" value="20"></label>
+    <label>Slice 1 false negatives<input id="b1fn" type="number" min="0" value="10"></label>
+    <label>Slice 2 false negatives<input id="b2fn" type="number" min="0" value="0"></label>
+    <label>Slice 1 false positives<input id="b1fp" type="number" min="0" value="20"></label>
+    <label>Slice 2 false positives<input id="b2fp" type="number" min="0" value="30"></label>
+    <label>Slice 1 true negatives<input id="b1tn" type="number" min="0" value="120"></label>
+    <label>Slice 2 true negatives<input id="b2tn" type="number" min="0" value="50"></label>
+  </div>
+  <div class="outbox mono" id="biasOut"></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="monitoring">3. Monitoring and troubleshooting</h2>
 <h3>What can go wrong after launch</h3>
 <table>
   <tr><th>Problem</th><th>Meaning</th><th>Detect with</th></tr>
@@ -151,6 +249,78 @@
   <li>Request-response logging to BigQuery provides the raw data for analysis and for joining with labels later.</li>
 </ul>
 <div class="note">Model Monitoring v1 (endpoint-centric jobs) and v2 (model-centric monitors) both appear in material; default thresholds and APIs differ by version. Learn skew vs drift vs attribution drift and what each baseline is.</div>
+
+<h3>Skew or drift: which one can you turn on?</h3>
+<table>
+  <tr><th></th><th>Training-serving skew detection</th><th>Prediction (inference) drift detection</th></tr>
+  <tr><td>Baseline</td><td>The distribution of each feature in the <strong>original training data</strong></td><td>The distribution of each feature in <strong>earlier production traffic</strong></td></tr>
+  <tr><td>Needs training data?</td><td><strong>Yes</strong>: you give the job the training dataset (a Cloud Storage URI, a BigQuery table or a managed dataset) and, for v1, the target column to exclude</td><td>No. It's the option to use when the training data <em>isn't</em> available</td></tr>
+  <tr><td>Answers</td><td>"Does production look like what the model learned from?"</td><td>"Is production changing over time?"</td></tr>
+</table>
+<p>You can enable both on the same job. If a question says "detect training-serving skew", any configuration without the training data can't do it, however good its metrics are.</p>
+
+<h3>Distance metrics: which one for which feature type</h3>
+<p>Model Monitoring turns each feature into a distribution and compares the latest distribution with the baseline using a distance score. In v1 this is done with TensorFlow Data Validation (TFDV):</p>
+<ul>
+  <li><strong>Categorical features</strong> (country, plan, device): the distribution is the share of rows with each value.</li>
+  <li><strong>Numerical features</strong> (spend, age, latency): the value range is cut into equal-width bins, and the distribution is the share of rows in each bin.</li>
+</ul>
+<table>
+  <tr><th>Metric</th><th>How it's calculated</th><th>Used for</th><th>Why it fits</th></tr>
+  <tr><td><strong>L-infinity distance</strong></td><td>The largest absolute difference in share for any single value: max over values of |baseline − latest|</td><td><strong>Categorical</strong> features</td><td>Easy to read: "the biggest category moved by 0.36". It points straight at the value that changed</td></tr>
+  <tr><td><strong>Jensen-Shannon (JS) divergence</strong></td><td>Average KL divergence of each distribution from their midpoint M = (P + Q) / 2; bounded between 0 and 1 (with log base 2)</td><td><strong>Numerical</strong> features (and optionally categorical in v2)</td><td>Looks at the whole shape across all bins, is symmetric, and stays finite when a bin is empty on one side</td></tr>
+  <tr><td>Kullback-Leibler (KL) divergence</td><td>Σ P·log(P/Q)</td><td><strong>Not offered</strong> by Model Monitoring</td><td>Asymmetric (KL(P‖Q) ≠ KL(Q‖P)), unbounded, and infinite when the baseline has an empty bin the latest data fills, so a fixed threshold is meaningless</td></tr>
+</table>
+<div class="mn"><strong>"Categories get the max (L-infinity); numbers get the shape (JS)."</strong> And KL is "JS without the safety rails", so it's not what the service uses.</div>
+<table>
+  <tr><th>Version</th><th>Categorical features</th><th>Numerical features</th></tr>
+  <tr><td>v1 (endpoint monitoring jobs, GA)</td><td>L-infinity, fixed by the service</td><td>Jensen-Shannon divergence, fixed by the service</td></tr>
+  <tr><td>v2 (model monitors, Preview)</td><td>L-infinity <em>or</em> Jensen-Shannon divergence, your choice</td><td>Jensen-Shannon divergence only</td></tr>
+</table>
+<div class="warn">Watch for options that swap the metrics, use one metric for every feature type, or bring in metrics the service doesn't offer (KL divergence, Kolmogorov-Smirnov, the population stability index). In v1 you don't pick the metric at all; you pick features and thresholds.</div>
+
+<h3>The rest of the configuration</h3>
+<table>
+  <tr><th>Setting</th><th>What to know</th></tr>
+  <tr><td>Alert thresholds</td><td>Set <strong>per feature</strong>. In v1 every feature is monitored by default with a threshold of <strong>0.3</strong>; set tighter thresholds on features that matter most</td></tr>
+  <tr><td>Sampling rate</td><td>Monitor a fraction of requests to cut cost</td></tr>
+  <tr><td>Monitoring frequency</td><td>How often the job runs; it also sets the window of logged data compared each run</td></tr>
+  <tr><td>Alerts</td><td>Email, Cloud Monitoring notification channels, Pub/Sub</td></tr>
+  <tr><td>Shared on an endpoint (v1)</td><td>When an endpoint hosts several models, detection type, frequency and sampling rate are shared across them; thresholds and other settings can differ per model</td></tr>
+  <tr><td>Feature attribution</td><td>Monitors how much each feature contributes to predictions (SHAP values via Explainable AI), alongside skew and drift</td></tr>
+</table>
+<pre><code>from google.cloud import aiplatform
+from google.cloud.aiplatform import model_monitoring
+
+skew = model_monitoring.SkewDetectionConfig(
+    data_source="bq://PROJECT_ID.shop.train",       # training data: required for skew
+    target_field="churned",                          # label column, excluded from monitoring
+    skew_thresholds={"monthly_spend": 0.2, "country": 0.25},   # others default to 0.3
+)
+drift = model_monitoring.DriftDetectionConfig(drift_thresholds={"monthly_spend": 0.2})
+
+job = aiplatform.ModelDeploymentMonitoringJob.create(
+    display_name="churn-monitor",
+    endpoint="projects/PROJECT_ID/locations/us-central1/endpoints/ENDPOINT_ID",
+    objective_configs=model_monitoring.ObjectiveConfig(skew, drift),
+    logging_sampling_strategy=model_monitoring.RandomSampleConfig(sample_rate=0.5),
+    schedule_config=model_monitoring.ScheduleConfig(monitor_interval=1),   # hours
+    alert_config=model_monitoring.EmailAlertConfig(user_emails=["ml-oncall@example.com"]),
+)
+# No metric parameter: v1 applies L-infinity to categorical and JS divergence to numerical features.</code></pre>
+<div class="note">This is the v1 SDK shape; v2 uses <code>ModelMonitor</code> objects attached to a model version, with objectives such as input feature drift and output inference drift. Check the current SDK reference for exact class names and defaults.</div>
+<div class="key">Skew needs the training data as its baseline; drift doesn't. The distance metric follows the feature type: L-infinity for categorical, Jensen-Shannon divergence for numerical, with alert thresholds set per feature.</div>
+
+<h3>Distance calculator</h3>
+<p>Enter the share of rows for each value or bin, as comma-separated numbers (they're normalized for you). The calculator shows the L-infinity distance and the JS divergence, plus KL divergence to show why it isn't used.</p>
+<div class="card">
+  <div class="tool">
+    <label>Baseline distribution (training data for skew)<input id="dBase" type="text" value="0.5, 0.3, 0.2, 0"></label>
+    <label>Latest production distribution<input id="dLate" type="text" value="0.25, 0.3, 0.3, 0.15"></label>
+    <label>Alert threshold<input id="dThr" type="number" min="0" step="0.05" value="0.3"></label>
+  </div>
+  <div class="outbox mono" id="distOut"></div>
+</div>
 <h3>Monitoring and testing gen AI</h3>
 <ul>
   <li>Log prompts, responses, latency, token counts, safety ratings and user feedback (with PII controls).</li>
@@ -169,7 +339,7 @@
 <div class="warn">Retraining doesn't fix training-serving skew caused by a bug: the new model trains on the same correct data and is served the same broken inputs. Fix the serving pipeline.</div>
 
 <!-- ============================================================ -->
-<h2 id="lab">3. Lab: Model Monitoring and drift</h2>
+<h2 id="lab">4. Lab: Model Monitoring and drift</h2>
 <ol>
   <li>Using an endpoint from the <a href="serving-scaling.html#lab">serving lab</a>, enable request-response logging and create a model monitor with the training table as baseline, a short interval and low thresholds.</li>
   <li>Send normal traffic, then traffic with one feature shifted (for example multiply <code>monthly_spend</code> by 3).</li>
@@ -177,17 +347,19 @@
   <li>Decide whether this is skew or drift, and what you'd do for a pipeline bug vs a real market change.</li>
   <li>Enable explanations (Sampled Shapley) on the model and request explanations for five rows; compare the top features with <code>ML.GLOBAL_EXPLAIN</code> or your offline analysis.</li>
   <li>Slice evaluation by one group column and compute recall per group (equal opportunity).</li>
+  <li>Add <code>DetectDataBiasOp</code> before training and <code>DetectModelBiasOp</code> after batch prediction to the pipeline from the <a href="pipelines-mlops.html#lab">pipelines lab</a>, both using one <code>BiasConfig</code> on the group column. Compare the model's Recall Difference with the recall you computed by hand in the previous step.</li>
 </ol>
+<div class="pass">You can say which bias metrics come from the data and which from predictions, and where each component sits in the pipeline.</div>
 <p><strong>Clean up:</strong> delete the monitor, undeploy models and delete the endpoint.</p>
 
 <!-- ============================================================ -->
-<h2 id="chooser">4. "Which control or monitor?" chooser</h2>
+<h2 id="chooser">5. "Which control or monitor?" chooser</h2>
 <p>Pick an item to see what it means, why, and the tempting wrong choice.</p>
 <div class="pick" id="pick"></div>
 <div class="outbox" id="pickOut">Pick one above.</div>
 
 <!-- ============================================================ -->
-<h2 id="samples">5. Sample outputs</h2>
+<h2 id="samples">6. Sample outputs</h2>
 <p>What the tools return. Expand an item to see a typical result and what to read in it.</p>
 <div class="note">Illustrative output, not captured from a real project. IDs, numbers and some field names are invented or simplified, and formats change between releases. Learn the shape and the fields called out under each one.</div>
 <div class="smp-bar"><input id="smpQ" type="search" placeholder="Filter commands and output" aria-label="Filter sample outputs"><button id="smpAll" type="button">Expand all</button><span id="smpN" class="smp-n"></span></div>
@@ -198,6 +370,19 @@ feature           distance   threshold   metric
 monthly_spend     0.47       0.30        jensen_shannon_divergence   ALERT
 plan_type         0.04       0.30        l_infinity                  ok
 country           0.36       0.30        l_infinity                  ALERT</code></pre><p class="smp-read"><strong>What to look at:</strong> Two features exceed their thresholds against the <em>training</em> baseline, so this is skew. A jump right after a release suggests a serving pipeline bug (for example spend now in cents instead of dollars); a gradual rise suggests the population changed. Check before retraining.</p></details>
+<details class="smp"><summary><code>DetectDataBiasOp and DetectModelBiasOp metrics (simplified)</code><span class="smp-what">Data and model bias for one slice</span></summary><pre><code>Bias config: slice 1 = {segment: "student"}   slice 2 = all other rows
+Target field: approved   Threshold: 0.5
+
+data_bias_metrics
+  differenceInPopulationSize              -0.62    # slice 1 is much smaller
+  differenceInPositiveProportionsInTrueLabels  -0.18   # fewer historical approvals
+
+bias_model_metrics
+  accuracyDifference                      -0.04
+  differenceInPositiveProportionsInPredictedLabels  -0.26
+  recallDifference                        -0.21
+  specificityDifference                    0.05
+  differenceInRatioOfErrorTypes            1.40</code></pre><p class="smp-read"><strong>What to look at:</strong> The data already under-represents students and shows fewer historical approvals, and the model makes those gaps worse: it predicts approval far less often for students (DPPPL −0.26), with lower recall for qualified students (−0.21), so it misses more of them than other applicants. Accuracy Difference alone (−0.04) would have hidden this. Field names here are simplified; the sign tells you which slice is favoured.</p></details>
 </div>
 <style>
 .smp-bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0; }
@@ -230,28 +415,34 @@ details.smp .smp-read { margin:0 14px 12px; }
 </script>
 
 <!-- ============================================================ -->
-<h2 id="scenarios">6. Scenarios</h2>
+<h2 id="scenarios">7. Scenarios</h2>
 <p>Exam-style situations: how to diagnose each one, the likely cause and the fix.</p>
 <div id="scnRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="cheat">7. Searchable reference</h2>
+<h2 id="cheat">8. Searchable reference</h2>
 <input id="search" type="text" placeholder="Filter, e.g. Model Armor, Shapley, XRAI, skew, drift, fairness…">
 <table id="cheatTable"><thead><tr><th>Item</th><th>Meaning</th></tr></thead><tbody></tbody></table>
 
 <!-- ============================================================ -->
-<h2 id="flash">8. Flashcards (click to flip)</h2>
+<h2 id="flash">9. Flashcards (click to flip)</h2>
 <div class="flash" id="flashRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="traps">9. Common gotchas in one list</h2>
+<h2 id="traps">10. Common gotchas in one list</h2>
 <div class="key"><ol>
 <li><strong>Skew baseline is training data; drift baseline is past production.</strong></li>
+<li><strong>Skew detection needs the training data; drift detection doesn't.</strong></li>
+<li><strong>L-infinity for categorical, Jensen-Shannon for numerical</strong>; KL divergence isn't offered.</li>
 <li><strong>Concept drift needs labels</strong>; input monitoring can't see it.</li>
 <li><strong>Retraining doesn't fix a serving bug.</strong></li>
 <li><strong>Sampled Shapley for trees; Integrated Gradients for differentiable models; XRAI for image regions.</strong></li>
 <li><strong>Aggregate metrics hide group harms</strong>: slice evaluation.</li>
 <li><strong>Fairness criteria conflict</strong>; choose with policy input and document.</li>
+<li><strong>Data bias before training, model bias after prediction</strong>: an option that only checks one stage misses half the problem.</li>
+<li><strong>Sliced performance metrics aren't bias metrics</strong>: per-slice AUC needs extra comparison logic and says nothing about the data.</li>
+<li><strong>Feature attribution isn't a fairness test</strong>: proxies carry bias even when the sensitive feature has low attribution.</li>
+<li><strong>Prefer the prebuilt bias components over a custom TFMA wrapper</strong> when the pipeline already runs on Agent Platform.</li>
 <li><strong>Model Armor for prompt attacks and sensitive data</strong>; regex for simple fixed patterns.</li>
 <li><strong>VPC Service Controls, not IAM alone, stop exfiltration.</strong></li>
 <li><strong>Least-privilege identities per agent tool.</strong></li>
@@ -259,7 +450,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">10. Practice quiz (18 questions)</h2>
+<h2 id="quiz">11. Practice quiz (31 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -280,7 +471,10 @@ const picks = [
   ["Each agent tool should only access what it needs", "Separate least-privilege service accounts per tool", "Limits blast radius.", "One owner-level account"],
   ["Inputs changed vs last month's production traffic", "Prediction drift monitoring with a production baseline", "Compares windows over time.", "Skew vs training data"],
   ["Model accuracy falls but inputs look stable", "Concept drift: track performance on fresh labels", "Relationship changed.", "Skew detection"],
-  ["Latency and error rate alerts for an endpoint", "Cloud Monitoring metrics and alerting", "Operational health.", "Model Monitoring feature skew"]
+  ["Latency and error rate alerts for an endpoint", "Cloud Monitoring metrics and alerting", "Operational health.", "Model Monitoring feature skew"],
+  ["Check training data for under-represented groups before training", "DetectDataBiasOp with a BiasConfig on the group column", "Difference in Population Size and DPPTL need no model.", "DetectModelBiasOp (needs predictions)"],
+  ["Compare a trained model's outcomes and errors between groups", "DetectModelBiasOp on batch prediction output", "Managed model bias metrics from predictions vs ground truth.", "Feature attributions (importance isn't outcome difference)"],
+  ["Per-group AUC and confusion matrices in a pipeline", "ModelEvaluationClassificationOp with slicing_specs", "Standard performance metrics per slice.", "Treating per-slice performance as a bias report"]
 ];
 
 const samples = [
@@ -289,11 +483,17 @@ const samples = [
 
 const traps = [
   "<strong>Skew baseline is training data; drift baseline is past production.</strong>",
+  "<strong>Skew detection needs the training data; drift detection doesn't.</strong>",
+  "<strong>L-infinity for categorical, Jensen-Shannon for numerical</strong>; KL divergence isn't offered.",
   "<strong>Concept drift needs labels</strong>; input monitoring can't see it.",
   "<strong>Retraining doesn't fix a serving bug.</strong>",
   "<strong>Sampled Shapley for trees; Integrated Gradients for differentiable models; XRAI for image regions.</strong>",
   "<strong>Aggregate metrics hide group harms</strong>: slice evaluation.",
   "<strong>Fairness criteria conflict</strong>; choose with policy input and document.",
+  "<strong>Data bias before training, model bias after prediction</strong>: an option that only checks one stage misses half the problem.",
+  "<strong>Sliced performance metrics aren't bias metrics</strong>: per-slice AUC needs extra comparison logic and says nothing about the data.",
+  "<strong>Feature attribution isn't a fairness test</strong>: proxies carry bias even when the sensitive feature has low attribution.",
+  "<strong>Prefer the prebuilt bias components over a custom TFMA wrapper</strong> when the pipeline already runs on Agent Platform.",
   "<strong>Model Armor for prompt attacks and sensitive data</strong>; regex for simple fixed patterns.",
   "<strong>VPC Service Controls, not IAM alone, stop exfiltration.</strong>",
   "<strong>Least-privilege identities per agent tool.</strong>",
@@ -318,7 +518,20 @@ const questions = [
   { q: "Endpoint latency and 5xx errors should page the on-call engineer. What's the right tool?", opts: ["Model Monitoring feature skew", "Cloud Monitoring metrics with alerting policies", "Explainable AI", "Model Registry"], a: 1, why: "Operational health uses Cloud Monitoring." },
   { q: "Why can't a model satisfy demographic parity, equal opportunity and predictive parity all at once in most real cases?", opts: ["Because models can't be evaluated per group", "Because fairness requires deep learning", "When base rates differ between groups, these criteria mathematically conflict", "They always can"], a: 2, why: "Trade-offs must be chosen and documented." },
   { q: "Chat logs contain customers' card numbers. What's the best control?", opts: ["Screen and redact with Model Armor / Sensitive Data Protection before storing or sending to the model", "Delete logs monthly", "Increase temperature", "Use a bigger model"], a: 0, why: "Detect and de-identify sensitive data at the boundary." },
-  { q: "Monitoring baseline choice: what baseline detects drift over time rather than training-serving skew?", opts: ["The training dataset", "The test set only", "A random sample of public data", "A recent past window of production data"], a: 3, why: "Drift compares production windows over time." }
+  { q: "Monitoring baseline choice: what baseline detects drift over time rather than training-serving skew?", opts: ["The training dataset", "The test set only", "A random sample of public data", "A recent past window of production data"], a: 3, why: "Drift compares production windows over time." },
+  { q: "Before training an insurance claims model, a team wants to know whether older policyholders are under-represented and were historically approved less often. Which component fits?", opts: ["DetectModelBiasOp on batch predictions", "DetectDataBiasOp on the training dataset with a BiasConfig on age band", "Explainable AI feature attributions", "Model Monitoring skew detection"], a: 1, why: "Both questions are about the data and its labels, so a data bias component answers them without a model. Model bias needs predictions." },
+  { q: "Which of these is a data bias metric rather than a model bias metric?", opts: ["Recall Difference", "Accuracy Difference", "Specificity Difference", "Difference in Positive Proportions in True Labels (DPPTL)"], a: 3, why: "DPPTL compares ground-truth positive rates between slices; the others need predictions." },
+  { q: "A pipeline runs ModelEvaluationClassificationOp with slicing_specs on device type. What does this NOT give you?", opts: ["Standardized comparisons of bias between slices, or any check of the training data", "A confusion matrix per device type", "AUC per device type", "Precision and recall per device type"], a: 0, why: "Slicing gives performance metrics per slice. Comparing slices for bias and checking the data are separate steps." },
+  { q: "Explanations show a protected attribute has very low feature attribution. What can you conclude about fairness?", opts: ["The model is fair", "Remove the attribute and skip fairness evaluation", "Raise the attribution threshold", "Not enough: proxy features can carry bias, so measure outcome differences between slices"], a: 3, why: "Attribution measures influence, not outcome parity. Proxies such as postcode can reproduce the bias." },
+  { q: "What inputs does DetectModelBiasOp need?", opts: ["Only the training dataset", "Batch prediction output that includes the ground-truth target field, plus bias configs naming the slices", "Endpoint latency logs", "Feature attributions only"], a: 1, why: "Model bias compares predictions with ground truth per slice, so it reads batch prediction results." },
+  { q: "Slice 1 has 40 true positives and 10 false negatives; slice 2 has 30 true positives and 30 false negatives. What's the Recall Difference?", opts: ["0.30: the model finds qualified cases in slice 1 more reliably", "−0.30: favours slice 2", "0.10", "0: no difference"], a: 0, why: "Recall is 40/50 = 0.8 for slice 1 and 30/60 = 0.5 for slice 2, so the difference is +0.30." },
+  { q: "A dataset has 300 rows in slice 1 and 100 rows in slice 2. What's the Difference in Population Size?", opts: ["0.25", "2.0", "0.50", "−0.50"], a: 2, why: "(300 − 100) / (300 + 100) = 0.5. A positive value means slice 1 is larger." },
+  { q: "A retailer lost its original training data after a storage migration but still wants Model Monitoring on its endpoint. What can it enable?", opts: ["Training-serving skew detection against an empty baseline", "Nothing until the model is retrained", "Prediction drift detection, which compares recent production traffic with earlier traffic", "Skew detection using the test set from a different model"], a: 2, why: "Skew needs the original training data as its baseline. Drift only needs past production data." },
+  { q: "In Model Monitoring, which distance score is used for a categorical feature such as payment_method?", opts: ["L-infinity distance", "Jensen-Shannon divergence only", "Kullback-Leibler divergence", "Mean squared error"], a: 0, why: "Categorical features use L-infinity, the largest change in share for any single value. v2 also allows JS divergence for categorical features." },
+  { q: "Why is Kullback-Leibler divergence a poor fit for fixed alert thresholds on feature distributions?", opts: ["It only works on categorical data", "It can't be computed on histograms", "It's always smaller than 0.3", "It's asymmetric, unbounded and becomes infinite when the baseline has an empty bin"], a: 3, why: "Jensen-Shannon divergence fixes these problems by comparing both distributions with their midpoint, and it's bounded." },
+  { q: "You set no per-feature thresholds on a Model Monitoring v1 job. What happens?", opts: ["Monitoring is disabled", "Every feature is monitored with a default threshold of 0.3", "Only the label column is monitored", "Alerts fire on every run"], a: 1, why: "v1 monitors all categorical and numerical features by default with threshold 0.3. Tighten thresholds on the features that matter most." },
+  { q: "Two models share one endpoint with Model Monitoring v1. Which setting must be the same for both?", opts: ["Per-feature alert thresholds", "The training data source", "The monitoring frequency and request sampling rate", "The target field"], a: 2, why: "Detection type, frequency and sampling rate are shared across models on an endpoint; other settings can differ per model." },
+  { q: "What does Difference in Positive Proportions in Predicted Labels (DPPPL) measure?", opts: ["Whether training labels are skewed between slices", "Whether the model predicts the positive outcome more often for one slice", "The latency difference between two endpoints", "Feature attribution drift"], a: 1, why: "DPPPL is the model-side mirror of DPPTL: predicted positive rate per slice, compared." }
 ];
 
 const scenarios = [
@@ -330,6 +543,8 @@ const scenarios = [
   {"t": "Attribution drift alert: a minor feature now dominates", "diag": "Compare attributions over time; inspect that feature's pipeline.", "cause": "Upstream change or leakage introduced.", "fix": "Investigate the feature source; fix or remove; retrain if the world truly changed."},
   {"t": "Agent tool runs with a project owner service account", "diag": "Review IAM bindings.", "cause": "Over-privileged identity.", "fix": "Dedicated least-privilege service accounts per tool, human approval for risky actions."},
   {"t": "Users paste credit card numbers into a chatbot and logs store them", "diag": "Inspect logs for sensitive data.", "cause": "No sensitive data screening.", "fix": "Model Armor / Sensitive Data Protection on input and logs; redact before storage."},
+  {"t": "Data bias metrics look balanced, but model bias shows a large negative Recall Difference for one slice", "diag": "Compare the data and model bias outputs from the same BiasConfig; inspect the features and threshold for that slice.", "cause": "The model learned the gap itself, for example through a proxy feature or a single threshold that suits the majority.", "fix": "Investigate and remove proxies, reweight, review the threshold with policy owners, retrain, and gate the pipeline on the model bias result."},
+  {"t": "Before training, DPPTL is strongly negative for one slice", "diag": "Review how labels were produced for that group and how much data it has (Difference in Population Size).", "cause": "Historical decisions already disadvantaged the group, so the labels carry the bias.", "fix": "Review labelling, collect or reweight data, document it in the datasheet, and still run model bias checks after training."},
   {"t": "No one can explain why an image model rejects certain parts", "diag": "Request XRAI attributions.", "cause": "No explanation spec configured.", "fix": "Enable XRAI or Integrated Gradients explanations at deployment; review salient regions with experts."}
 ];
 
@@ -347,6 +562,13 @@ const cheat = [
   ["Concept drift", "Input-to-label relationship changes; needs labels"],
   ["Feature attribution drift", "The features the model relies on change"],
   ["Jensen-Shannon divergence / L-infinity", "Drift distances for numeric / categorical features"],
+  ["L-infinity distance", "Largest absolute change in share for any one value; categorical features"],
+  ["Jensen-Shannon divergence", "Symmetric, bounded divergence over all bins; numerical features"],
+  ["Kullback-Leibler divergence", "Asymmetric and unbounded; not offered by Model Monitoring"],
+  ["SkewDetectionConfig", "v1 SDK: training data source, target field, per-feature skew thresholds"],
+  ["DriftDetectionConfig", "v1 SDK: per-feature drift thresholds, no training data needed"],
+  ["Default threshold (v1)", "0.3 for every monitored feature"],
+  ["Monitoring frequency", "How often jobs run; sets the window of logged data compared"],
   ["Request-response logging", "Log endpoint traffic to BigQuery for analysis"],
   ["Demographic parity", "Equal positive prediction rates"],
   ["Equal opportunity", "Equal true positive rates"],
@@ -359,7 +581,19 @@ const cheat = [
   ["Cloud Monitoring", "Operational metrics and alerts"],
   ["Security Command Center", "Receives Model Armor findings"],
   ["Organization policies", "Guardrails like restricting public IPs or regions"],
-  ["Audit logs", "Who did what, when"]
+  ["Audit logs", "Who did what, when"],
+  ["Data bias", "Bias in raw data and ground-truth labels, measurable before training"],
+  ["Model bias", "Bias in a trained model's predictions, measured against ground truth"],
+  ["DetectDataBiasOp", "GCPC preview component: data bias metrics on a dataset per BiasConfig"],
+  ["DetectModelBiasOp", "GCPC preview component: model bias metrics on batch prediction output per BiasConfig"],
+  ["BiasConfig", "Defines the slice to compare (feature and value), shared by both bias components"],
+  ["Difference in Population Size", "(n1 − n2) / (n1 + n2): is a group under-represented?"],
+  ["DPPTL", "Difference in Positive Proportions in True Labels (label imbalance)"],
+  ["DPPPL", "Difference in Positive Proportions in Predicted Labels"],
+  ["Accuracy / Recall / Specificity Difference", "Model bias metrics comparing slice 1 with slice 2"],
+  ["Difference in Ratio of Error Types", "fn/fp for slice 1 minus fn/fp for slice 2"],
+  ["ModelEvaluationClassificationOp slicing_specs", "Performance metrics per slice, not bias metrics"],
+  ["TFMA / Fairness Indicators", "Open-source sliced and fairness metrics; custom component on Agent Platform"]
 ];
 
 const cards = [
@@ -377,7 +611,21 @@ const cards = [
   ["Exfiltration prevention", "VPC Service Controls"],
   ["Skew caused by a bug: retrain?", "No: fix the serving pipeline"],
   ["Inputs stable, accuracy falling", "Concept drift"],
-  ["Ops health of endpoints", "Cloud Monitoring"]
+  ["Ops health of endpoints", "Cloud Monitoring"],
+  ["Bias measurable before training", "Data bias"],
+  ["Data bias metrics (2)", "Difference in Population Size, DPPTL"],
+  ["Model bias metrics (5)", "Accuracy, DPPPL, Recall, Specificity, Ratio of Error Types differences"],
+  ["Component on the dataset", "DetectDataBiasOp"],
+  ["Component on batch predictions", "DetectModelBiasOp"],
+  ["Slice definition for bias components", "BiasConfig"],
+  ["slicing_specs gives…", "Per-slice performance metrics, not bias metrics"],
+  ["Low attribution means fair?", "No: proxies can carry bias"],
+  ["Categorical feature distance", "L-infinity"],
+  ["Numerical feature distance", "Jensen-Shannon divergence"],
+  ["Skew needs…", "The original training data"],
+  ["No training data: what can you monitor?", "Prediction drift"],
+  ["Why not KL divergence?", "Asymmetric, unbounded, infinite on empty bins"],
+  ["v1 default alert threshold", "0.3 for every feature"]
 ];
 
 
@@ -425,6 +673,55 @@ if (pk) picks.forEach(([q, t, w, n]) => {
 const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) && v >= 0 ? v : d; };
 const pct = x => isFinite(x) ? (100 * x).toFixed(1) + "%" : "n/a";
 function wire(list) { list.forEach(([ids, f]) => { ids.forEach(id => { $(id).addEventListener("input", f); $(id).addEventListener("change", f); }); f(); }); }
+const biasIds = ["b1tp", "b1fn", "b1fp", "b1tn", "b2tp", "b2fn", "b2fp", "b2tn"];
+function biasCalc() {
+  const s = k => ({ tp: num("b" + k + "tp", 0), fn: num("b" + k + "fn", 0), fp: num("b" + k + "fp", 0), tn: num("b" + k + "tn", 0) });
+  const a = s(1), b = s(2);
+  const n = x => x.tp + x.fn + x.fp + x.tn;
+  const d = (f) => { const v = f(a) - f(b); return isFinite(v) ? (v >= 0 ? "+" : "") + v.toFixed(2) : "n/a"; };
+  const dps = (n(a) - n(b)) / (n(a) + n(b));
+  const lean = v => v === "n/a" ? "" : +v > 0 ? "  favours slice 1" : +v < 0 ? "  favours slice 2" : "  no difference";
+  const fmt = v => isFinite(v) ? (v >= 0 ? "+" : "") + v.toFixed(2) : "n/a";
+  const rows = [
+    ["Data bias"],
+    ["  Difference in Population Size", fmt(dps), dps > 0 ? "  slice 1 larger" : dps < 0 ? "  slice 2 larger" : "  equal"],
+    ["  DPPTL (positive label rate)", d(x => (x.tp + x.fn) / n(x)), null],
+    ["Model bias"],
+    ["  Accuracy Difference", d(x => (x.tp + x.tn) / n(x)), null],
+    ["  DPPPL (predicted positive rate)", d(x => (x.tp + x.fp) / n(x)), null],
+    ["  Recall Difference", d(x => x.tp / (x.tp + x.fn)), null],
+    ["  Specificity Difference", d(x => x.tn / (x.tn + x.fp)), null],
+    ["  Difference in Ratio of Error Types", d(x => x.fn / x.fp), ""]
+  ];
+  $("biasOut").textContent = "Slice 1: n = " + n(a) + "   Slice 2: n = " + n(b) + "\n\n" +
+    rows.map(([k, v, note]) => v === undefined ? k : k.padEnd(40) + v + (note === null ? lean(v) : note)).join("\n") +
+    "\n\nError-type ratio: positive means relatively more false negatives (fewer false positives) in slice 1.";
+}
+wire([[biasIds, biasCalc]]);
+function distCalc() {
+  const parse = id => $(id).value.split(",").map(x => parseFloat(x)).filter(x => isFinite(x) && x >= 0);
+  const p0 = parse("dBase"), q0 = parse("dLate"), thr = num("dThr", 0.3);
+  const out = $("distOut");
+  if (!p0.length || p0.length !== q0.length) { out.textContent = "Enter the same number of values in both distributions."; return; }
+  const sp = p0.reduce((s, x) => s + x, 0), sq = q0.reduce((s, x) => s + x, 0);
+  if (!sp || !sq) { out.textContent = "Each distribution needs at least one value above zero."; return; }
+  const p = p0.map(x => x / sp), q = q0.map(x => x / sq);
+  const linf = Math.max(...p.map((x, i) => Math.abs(x - q[i])));
+  const kl = (a, b) => a.reduce((s, x, i) => x === 0 ? s : s + x * Math.log2(x / b[i]), 0);
+  const m = p.map((x, i) => (x + q[i]) / 2);
+  const js = (kl(p, m) + kl(q, m)) / 2;
+  const f = v => isFinite(v) ? v.toFixed(3) : "infinite";
+  const flag = v => v > thr ? "  ALERT (above " + thr + ")" : "  ok";
+  out.textContent =
+    "Baseline: " + p.map(x => x.toFixed(2)).join(", ") + "\nLatest:   " + q.map(x => x.toFixed(2)).join(", ") + "\n\n" +
+    "L-infinity distance (categorical)   " + f(linf) + flag(linf) + "\n" +
+    "Jensen-Shannon divergence (numeric) " + f(js) + flag(js) + "\n\n" +
+    "Not used by Model Monitoring:\n" +
+    "  KL(latest || baseline)            " + f(kl(q, p)) + "\n" +
+    "  KL(baseline || latest)            " + f(kl(p, q)) + "\n" +
+    "KL changes with direction and becomes infinite when the baseline has an empty bin.";
+}
+wire([[["dBase", "dLate", "dThr"], distCalc]]);
 </script>
 </body>
 </html>
