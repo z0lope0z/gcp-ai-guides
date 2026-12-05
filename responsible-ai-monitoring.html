@@ -75,7 +75,7 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Section 6 · 6.1, 6.2</span></div>
 <h1>Security, responsible AI, explainability and monitoring</h1>
-<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), responsible AI and fairness, detecting data bias and model bias in pipelines with the managed bias components, Explainable AI methods, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
+<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), responsible AI and fairness, the What-If Tool, detecting data bias and model bias in pipelines with the managed bias components, Explainable AI methods, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
@@ -90,7 +90,7 @@
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (31 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (35 questions)</a></li>
   </ol>
 </nav>
 
@@ -131,6 +131,48 @@
   <tr><td>Predictive parity</td><td>Precision</td><td>A positive prediction should mean the same in every group</td></tr>
 </table>
 <div class="warn">These criteria generally can't all be satisfied at once when base rates differ. Choose with domain and legal input, document the choice in the model card, and monitor it.</div>
+
+<h3>The What-If Tool</h3>
+<p>The <strong>What-If Tool</strong> (WIT) is an open-source, no-code visual tool from Google's People + AI Research (PAIR) team for probing a trained model. You load a model and a sample of labelled data, then explore predictions interactively. It runs in Jupyter, Colab and Workbench notebooks and in TensorBoard, and can call a model deployed on Google Cloud through a custom prediction function.</p>
+<table>
+  <tr><th>Part of WIT</th><th>What you can do</th><th>What it doesn't do</th></tr>
+  <tr><td><strong>Datapoint editor</strong></td><td>Select one datapoint, edit its feature values and re-run inference to see how the prediction changes</td><td>Change the model or its behaviour on other datapoints</td></tr>
+  <tr><td>Nearest counterfactual (in the datapoint editor)</td><td>Find the most similar datapoint with a <em>different</em> prediction, using L1 or L2 distance, and see which features differ</td><td>Measure or fix group-level disparity; it's an explanation for one point</td></tr>
+  <tr><td><strong>Partial dependence plots</strong></td><td>See how the positive score changes as one feature is varied, for one datapoint (local) or averaged over the dataset (global)</td><td>Remove a feature or change how the model weighs it</td></tr>
+  <tr><td><strong>Performance &amp; Fairness</strong> tab</td><td>Set the ground-truth feature, then see the confusion matrix and ROC curve; move the classification threshold; set a <strong>cost ratio</strong> and optimize the threshold; <strong>slice by a feature</strong> and compare groups</td><td>Retrain the model or fix biased data</td></tr>
+  <tr><td>Fairness optimization strategies (in that tab, once you slice)</td><td>Let WIT choose thresholds for you: single threshold, custom thresholds per slice, <strong>demographic parity</strong>, <strong>equal opportunity</strong> or <strong>equal accuracy</strong></td><td>Satisfy every fairness criterion at once</td></tr>
+  <tr><td><strong>Features</strong> tab</td><td>Facets Overview: each feature's distribution, missing values and imbalance, so you can spot under-represented groups</td><td>Say anything about predictions</td></tr>
+</table>
+<h4>Thresholds and cost ratio</h4>
+<ul>
+  <li>WIT starts with a positive classification threshold of <strong>0.5</strong>. Lowering it predicts more positives: more true positives and more false positives.</li>
+  <li><strong>Cost ratio</strong> = cost of a false positive ÷ cost of a false negative. The default of 1 treats them equally, so optimizing at 1 maximizes accuracy. A ratio of 0.25 means a false negative costs four times as much (screening tests); a ratio of 3 means a false positive costs three times as much (unlocking a door).</li>
+  <li>Fairness strategies take the cost ratio into account and can set <strong>different thresholds per slice</strong>. Thresholds are applied to the model's scores, so the deployed model stays the same. Whatever thresholds you pick have to be applied in the serving logic that turns scores into decisions.</li>
+</ul>
+<pre><code>from witwidget.notebook.visualization import WitConfigBuilder, WitWidget
+from google.cloud import aiplatform
+
+endpoint = aiplatform.Endpoint("projects/PROJECT_ID/locations/us-central1/endpoints/ENDPOINT_ID")
+
+def predict(examples):                        # WIT passes a list of datapoints
+    rows = [to_instance(e) for e in examples]  # your conversion to the model's input format
+    return [p["scores"] for p in endpoint.predict(instances=rows).predictions]
+
+config = (WitConfigBuilder(test_examples, feature_names)
+          .set_custom_predict_fn(predict)
+          .set_target_feature("label")
+          .set_label_vocab(["negative", "positive"]))
+WitWidget(config, height=800)</code></pre>
+<div class="note">Older material shows <code>set_ai_platform_model(...)</code>, which targets legacy AI Platform model versions; with Agent Platform endpoints, wrap the endpoint in a custom prediction function as above. WIT is a PAIR open-source project and isn't updated often; the exam tests what each part of it does.</div>
+<h4>Mitigation: before, during or after training</h4>
+<table>
+  <tr><th>Stage</th><th>Examples</th><th>Needs retraining?</th></tr>
+  <tr><td>Pre-processing (data)</td><td>Collect more data for a group, reweight or resample, fix biased labels, remove proxies</td><td>Yes</td></tr>
+  <tr><td>In-processing (training)</td><td>Fairness constraints or regularization in the loss (for example MinDiff in TensorFlow Model Remediation)</td><td>Yes</td></tr>
+  <tr><td>Post-processing (decisions)</td><td>Adjust classification thresholds overall or per group on the existing model's scores</td><td>No</td></tr>
+</table>
+<div class="warn">Group-specific thresholds use the sensitive attribute at decision time, which some laws and policies restrict (for example in hiring and lending). Know the technique, and expect real deployments to need legal and policy review.</div>
+<div class="key">WIT's datapoint editor, counterfactuals and partial dependence plots explain individual predictions and feature effects. Its Performance &amp; Fairness tab works at the group level, with slices, thresholds, cost ratio and fairness strategies.</div>
 
 <!-- ============================================================ -->
 <h2 id="bias">2. Detecting bias in a pipeline: data bias vs model bias</h2>
@@ -434,6 +476,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 <li><strong>Skew baseline is training data; drift baseline is past production.</strong></li>
 <li><strong>Skew detection needs the training data; drift detection doesn't.</strong></li>
 <li><strong>L-infinity for categorical, Jensen-Shannon for numerical</strong>; KL divergence isn't offered.</li>
+<li><strong>Know each What-If Tool part</strong>: datapoint editor, counterfactuals and partial dependence plots explain; Performance &amp; Fairness compares slices and sets thresholds.</li>
 <li><strong>Concept drift needs labels</strong>; input monitoring can't see it.</li>
 <li><strong>Retraining doesn't fix a serving bug.</strong></li>
 <li><strong>Sampled Shapley for trees; Integrated Gradients for differentiable models; XRAI for image regions.</strong></li>
@@ -450,7 +493,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">11. Practice quiz (31 questions)</h2>
+<h2 id="quiz">11. Practice quiz (35 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -472,6 +515,8 @@ const picks = [
   ["Inputs changed vs last month's production traffic", "Prediction drift monitoring with a production baseline", "Compares windows over time.", "Skew vs training data"],
   ["Model accuracy falls but inputs look stable", "Concept drift: track performance on fresh labels", "Relationship changed.", "Skew detection"],
   ["Latency and error rate alerts for an endpoint", "Cloud Monitoring metrics and alerting", "Operational health.", "Model Monitoring feature skew"],
+  ["See how one prediction changes if a feature value changes", "What-If Tool datapoint editor (or partial dependence plots)", "Edit and re-run inference on one point, or plot the score across a feature's range.", "Retraining to test a hypothesis"],
+  ["Compare model performance between groups interactively", "What-If Tool Performance & Fairness tab, sliced by the group feature", "Confusion matrix, ROC and thresholds per slice.", "The datapoint editor (one point at a time)"],
   ["Check training data for under-represented groups before training", "DetectDataBiasOp with a BiasConfig on the group column", "Difference in Population Size and DPPTL need no model.", "DetectModelBiasOp (needs predictions)"],
   ["Compare a trained model's outcomes and errors between groups", "DetectModelBiasOp on batch prediction output", "Managed model bias metrics from predictions vs ground truth.", "Feature attributions (importance isn't outcome difference)"],
   ["Per-group AUC and confusion matrices in a pipeline", "ModelEvaluationClassificationOp with slicing_specs", "Standard performance metrics per slice.", "Treating per-slice performance as a bias report"]
@@ -485,6 +530,7 @@ const traps = [
   "<strong>Skew baseline is training data; drift baseline is past production.</strong>",
   "<strong>Skew detection needs the training data; drift detection doesn't.</strong>",
   "<strong>L-infinity for categorical, Jensen-Shannon for numerical</strong>; KL divergence isn't offered.",
+  "<strong>Know each What-If Tool part</strong>: datapoint editor, counterfactuals and partial dependence plots explain; Performance &amp; Fairness compares slices and sets thresholds.",
   "<strong>Concept drift needs labels</strong>; input monitoring can't see it.",
   "<strong>Retraining doesn't fix a serving bug.</strong>",
   "<strong>Sampled Shapley for trees; Integrated Gradients for differentiable models; XRAI for image regions.</strong>",
@@ -531,6 +577,10 @@ const questions = [
   { q: "Why is Kullback-Leibler divergence a poor fit for fixed alert thresholds on feature distributions?", opts: ["It only works on categorical data", "It can't be computed on histograms", "It's always smaller than 0.3", "It's asymmetric, unbounded and becomes infinite when the baseline has an empty bin"], a: 3, why: "Jensen-Shannon divergence fixes these problems by comparing both distributions with their midpoint, and it's bounded." },
   { q: "You set no per-feature thresholds on a Model Monitoring v1 job. What happens?", opts: ["Monitoring is disabled", "Every feature is monitored with a default threshold of 0.3", "Only the label column is monitored", "Alerts fire on every run"], a: 1, why: "v1 monitors all categorical and numerical features by default with threshold 0.3. Tighten thresholds on the features that matter most." },
   { q: "Two models share one endpoint with Model Monitoring v1. Which setting must be the same for both?", opts: ["Per-feature alert thresholds", "The training data source", "The monitoring frequency and request sampling rate", "The target field"], a: 2, why: "Detection type, frequency and sampling rate are shared across models on an endpoint; other settings can differ per model." },
+  { q: "In the What-If Tool, an analyst wants the most similar datapoint that received a different prediction from the one selected. Which feature finds it?", opts: ["Partial dependence plots", "The Features tab", "Nearest counterfactual, using L1 or L2 distance", "The ROC curve"], a: 2, why: "The nearest counterfactual is the closest datapoint with a different prediction, with the differing features highlighted." },
+  { q: "In the What-If Tool's Performance & Fairness tab, what does a cost ratio of 0.25 mean?", opts: ["A false negative is four times as costly as a false positive", "A false positive is four times as costly as a false negative", "The threshold is set to 0.25", "Only 25% of data is evaluated"], a: 0, why: "Cost ratio is the cost of a false positive divided by the cost of a false negative; 0.25 favours catching positives." },
+  { q: "Before looking at predictions, you want to see whether some groups are under-represented in the dataset you've loaded into the What-If Tool. Where do you look?", opts: ["The datapoint editor", "Partial dependence plots", "The threshold slider", "The Features tab (Facets Overview)"], a: 3, why: "The Features tab shows each feature's distribution, so imbalance in group sizes is visible." },
+  { q: "A medical screening model should rarely miss a real case, and follow-up tests filter out false alarms. How should you set the What-If Tool's cost ratio before optimizing the threshold?", opts: ["Exactly 1", "Below 1, because false negatives cost more than false positives", "Above 1, because false positives cost more", "The cost ratio doesn't affect thresholds"], a: 1, why: "A cost ratio below 1 makes false negatives relatively expensive, which lowers the optimized threshold." },
   { q: "What does Difference in Positive Proportions in Predicted Labels (DPPPL) measure?", opts: ["Whether training labels are skewed between slices", "Whether the model predicts the positive outcome more often for one slice", "The latency difference between two endpoints", "Feature attribution drift"], a: 1, why: "DPPPL is the model-side mirror of DPPTL: predicted positive rate per slice, compared." }
 ];
 
@@ -562,6 +612,15 @@ const cheat = [
   ["Concept drift", "Input-to-label relationship changes; needs labels"],
   ["Feature attribution drift", "The features the model relies on change"],
   ["Jensen-Shannon divergence / L-infinity", "Drift distances for numeric / categorical features"],
+  ["What-If Tool (WIT)", "PAIR's no-code tool for probing a model's predictions on a dataset"],
+  ["Datapoint editor", "WIT: edit one datapoint's features and re-run inference"],
+  ["Nearest counterfactual", "WIT: closest datapoint with a different prediction (L1 / L2)"],
+  ["Partial dependence plot", "Score as one feature varies; local (one point) or global (dataset)"],
+  ["Performance & Fairness tab", "WIT: confusion matrix, ROC, threshold, cost ratio, slices, fairness strategies"],
+  ["Cost ratio", "False positive cost ÷ false negative cost; default 1"],
+  ["Facets Overview", "WIT Features tab: per-feature distributions"],
+  ["Pre-, in-, post-processing mitigation", "Fix data / constrain training / adjust thresholds on scores"],
+  ["MinDiff", "TensorFlow Model Remediation: in-training fairness regularization"],
   ["L-infinity distance", "Largest absolute change in share for any one value; categorical features"],
   ["Jensen-Shannon divergence", "Symmetric, bounded divergence over all bins; numerical features"],
   ["Kullback-Leibler divergence", "Asymmetric and unbounded; not offered by Model Monitoring"],
@@ -620,6 +679,12 @@ const cards = [
   ["Slice definition for bias components", "BiasConfig"],
   ["slicing_specs gives…", "Per-slice performance metrics, not bias metrics"],
   ["Low attribution means fair?", "No: proxies can carry bias"],
+  ["WIT: most similar point with a different prediction", "Nearest counterfactual (L1 or L2)"],
+  ["WIT: score as one feature varies", "Partial dependence plot"],
+  ["WIT: feature distributions", "Features tab (Facets Overview)"],
+  ["WIT cost ratio", "Cost of a false positive ÷ cost of a false negative"],
+  ["WIT fairness strategies", "Single, per-slice, demographic parity, equal opportunity, equal accuracy"],
+  ["Mitigation without retraining", "Post-processing: thresholds on scores"],
   ["Categorical feature distance", "L-infinity"],
   ["Numerical feature distance", "Jensen-Shannon divergence"],
   ["Skew needs…", "The original training data"],
