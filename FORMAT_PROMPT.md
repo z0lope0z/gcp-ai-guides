@@ -98,6 +98,8 @@ const cheat = [[termOrCommand, meaning], ...];                     // reference
 const cards = [[front, back], ...];                                // flashcards
 const examGotchas = [{ p, looks, wrong, check }, ...];             // exam gotchas
 const drill = [{ s, o, ok, why }, ...];                            // spot-the-trap drill
+const examGotchas = [{ p, looks, wrong, check }, ...];             // exam gotchas
+const drill = [{ s, o, ok, why }, ...];                            // spot-the-trap drill
 const questions = [{ q, opts: [4 strings], a: correctIndex, why }, ...]; // quiz
 ```
 
