@@ -89,6 +89,7 @@
     <li><a href="#scenarios">Scenarios</a></li>
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
+    <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
     <li><a href="#quiz">Practice quiz (35 questions)</a></li>
   </ol>
@@ -471,7 +472,17 @@ details.smp .smp-read { margin:0 14px 12px; }
 <div class="flash" id="flashRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="traps">10. Common gotchas in one list</h2>
+<h2 id="examtraps">10. Exam gotchas: how wrong options are built</h2>
+<p>Scenario questions usually have one option that meets every requirement and three that look as if they do. Each pattern below shows why a wrong option looks right, why it's wrong, and what to check in the question before you choose.</p>
+<div id="gtRoot"></div>
+<h3>Spot the trap drill</h3>
+<p>Each card gives a requirement and a proposed option. Decide whether the option meets <em>every</em> requirement, or whether it's a trap. About half are valid.</p>
+<div id="drillScore" class="qscore">Drill: 0 / 0</div>
+<div class="quiz" id="drillRoot"></div>
+<button id="drillReset" class="alt" type="button">Reset drill</button>
+
+<!-- ============================================================ -->
+<h2 id="traps">11. Common gotchas in one list</h2>
 <div class="key"><ol>
 <li><strong>Skew baseline is training data; drift baseline is past production.</strong></li>
 <li><strong>Skew detection needs the training data; drift detection doesn't.</strong></li>
@@ -493,7 +504,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">11. Practice quiz (35 questions)</h2>
+<h2 id="quiz">12. Practice quiz (35 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -693,6 +704,30 @@ const cards = [
   ["v1 default alert threshold", "0.3 for every feature"]
 ];
 
+const examGotchas = [
+  { p: "Right tool, wrong stage", looks: "It names a real fairness or monitoring tool.", wrong: "It runs at the wrong point: a data check where predictions are needed, a model check where the question asks about the training data, or a launch-time check where production monitoring is needed.", check: "Ask when the problem appears (before training, after prediction, in production) and whether the option runs there." },
+  { p: "Half the requirement", looks: "Everything it does is correct.", wrong: "The question asked for two things (for example detect and alert, or online and batch) and the option covers one.", check: "List every requirement in the stem and tick each one off against the option." },
+  { p: "Swapped pair", looks: "It uses exactly the right vocabulary.", wrong: "Two correct items are attached to the wrong things: L-infinity and Jensen-Shannon swapped between feature types, or skew and drift baselines swapped.", check: "Re-derive the pairing: categorical takes L-infinity, numerical takes JS divergence; skew compares with training data, drift with past production." },
+  { p: "A plausible metric the service doesn't offer", looks: "KL divergence, Kolmogorov-Smirnov or the population stability index are real drift measures.", wrong: "The managed service doesn't use them, so the configuration can't be built as described.", check: "Prefer the metrics and settings the managed product actually exposes." },
+  { p: "Explanation offered as a fix", looks: "Attributions, counterfactuals and partial dependence plots are about fairness and behaviour.", wrong: "They explain predictions; they don't measure group disparity or change the model's decisions.", check: "Does the option measure or change outcomes across groups, or only explain them?" },
+  { p: "Manual step in an automated requirement", looks: "The analysis itself is sound.", wrong: "'Manually calculate', 'review in a notebook' or 'compare by hand' fails 'automated', 'after every retraining' or 'at scale'.", check: "Look for 'automate', 'every run' or 'repeatable' in the stem and reject options with a human in the loop." },
+  { p: "Custom build when a managed option exists", looks: "A custom component or open-source library can do the job.", wrong: "It adds code to build and maintain when a prebuilt component or managed feature meets every requirement.", check: "If a managed option covers all the constraints, it usually wins over a custom one." },
+  { p: "Retrain as the answer to everything", looks: "Retraining sounds like a thorough fix.", wrong: "It doesn't fix a serving bug (skew from a units change), and it ignores a stated 'without retraining' constraint.", check: "Find the cause first: pipeline bug, changed world or decision threshold. Then check whether the stem rules out retraining." },
+  { p: "A stronger-sounding security control", looks: "IAM, encryption or bigger safety thresholds sound protective.", wrong: "They don't address the named threat: IAM alone doesn't stop exfiltration by authorized users, and safety filters don't stop prompt injection.", check: "Match the control to the threat: VPC Service Controls for exfiltration, Model Armor for prompt attacks, Sensitive Data Protection for PII." }
+];
+
+const drill = [
+  { s: "Detect training-serving skew on a deployed endpoint.", o: "Enable prediction drift detection with no training data.", ok: false, why: "Drift compares production windows. Skew needs the training data as its baseline." },
+  { s: "Monitor a categorical feature such as country for skew in Model Monitoring v1.", o: "Set a per-feature threshold; the service uses L-infinity distance for that feature.", ok: true, why: "v1 applies L-infinity to categorical features automatically; you set the threshold." },
+  { s: "Before any model exists, check whether one customer segment is under-represented in the labelled data.", o: "Run a model bias component on batch prediction output.", ok: false, why: "Model bias needs predictions. Data bias metrics such as Difference in Population Size answer this without a model." },
+  { s: "Give auditors a model's intended use, limitations and evaluation results per group.", o: "Publish a model card for the model version.", ok: true, why: "Model cards are the standard transparency document for exactly this." },
+  { s: "Skew alert on a price feature right after a release that switched serving from dollars to cents.", o: "Retrain the model on recent production data.", ok: false, why: "It's a serving bug. Fix the transformation; retraining on broken inputs bakes the bug in." },
+  { s: "Stop users with valid credentials copying BigQuery training data to personal projects.", o: "Create a VPC Service Controls perimeter around the projects.", ok: true, why: "Perimeters block data movement across the boundary even for authorized identities." },
+  { s: "Block prompt injection in a Gemini app that calls internal tools.", o: "Raise the Gemini safety filter thresholds to block more content.", ok: false, why: "Safety filters target harmful content categories. Model Armor screens for injection and jailbreaks." },
+  { s: "See which features a boosted-tree model relied on for each prediction.", o: "Enable Explainable AI with Sampled Shapley.", ok: true, why: "Sampled Shapley works for non-differentiable models such as trees." },
+  { s: "Alert when fraud recall falls over months even though input distributions look stable.", o: "Lower the skew and drift thresholds.", ok: false, why: "Stable inputs with falling recall is concept drift; it needs ground-truth performance tracking." },
+  { s: "In the What-If Tool, find which features would need to change to flip one applicant's prediction.", o: "Use the nearest counterfactual in the datapoint editor.", ok: true, why: "The nearest counterfactual is the closest datapoint with a different prediction, with differing features highlighted." }
+];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const $ = id => document.getElementById(id);
@@ -703,6 +738,29 @@ scenarios.forEach(s => { const d = document.createElement("details"); d.classNam
     "<p><span class=\"lbl l-cause\">CAUSE</span>" + esc(s.cause) + "</p>" +
     "<p><span class=\"lbl l-fix\">FIX</span>" + esc(s.fix) + "</p></div>";
   scnRoot.appendChild(d); });
+const gtRoot = $("gtRoot");
+examGotchas.forEach((g, i) => { const d = document.createElement("details"); d.className = "scn";
+  d.innerHTML = "<summary>" + (i + 1) + ". " + esc(g.p) + "</summary><div class=\"body\">" +
+    "<p><span class=\"lbl l-sym\">LOOKS RIGHT</span>" + esc(g.looks) + "</p>" +
+    "<p><span class=\"lbl l-cause\">WHY IT'S WRONG</span>" + esc(g.wrong) + "</p>" +
+    "<p><span class=\"lbl l-fix\">CHECK</span>" + esc(g.check) + "</p></div>";
+  gtRoot.appendChild(d); });
+(() => { const root = $("drillRoot"), sc = $("drillScore"), st = {};
+  const upd = () => { sc.textContent = "Drill: " + Object.values(st).filter(Boolean).length + " / " + Object.keys(st).length + " answered (of " + drill.length + ")"; };
+  const render = () => { root.innerHTML = "";
+    drill.forEach((it, i) => { const d = document.createElement("div"); d.className = "q";
+      d.innerHTML = "<p><strong>Requirement:</strong> " + esc(it.s) + "</p><p><strong>Proposed:</strong> " + esc(it.o) + "</p>" +
+        "<button type=\"button\" data-i=\"" + i + "\" data-v=\"1\">Meets every requirement</button> " +
+        "<button type=\"button\" class=\"alt\" data-i=\"" + i + "\" data-v=\"0\">It's a trap</button><div class=\"fb\" id=\"dfb" + i + "\"></div>";
+      root.appendChild(d); });
+    upd(); };
+  root.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    const i = +b.dataset.i, ok = (b.dataset.v === "1") === drill[i].ok, fb = $("dfb" + i);
+    if (!(i in st)) st[i] = ok;
+    fb.style.display = "block"; fb.style.color = ok ? "#b5e08f" : "#f5aab4";
+    fb.textContent = (ok ? "Right. " : "Not quite. ") + (drill[i].ok ? "This option meets every requirement. " : "This is a trap. ") + drill[i].why; upd(); });
+  $("drillReset").onclick = () => { for (const k in st) delete st[k]; render(); };
+  render(); })();
 const tbody = document.querySelector("#cheatTable tbody");
 function drawCheat(f) { f = (f || "").toLowerCase();
   tbody.innerHTML = cheat.filter(r => !f || r.join(" ").toLowerCase().includes(f))

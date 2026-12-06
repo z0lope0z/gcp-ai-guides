@@ -96,6 +96,7 @@
     <li><a href="#scenarios">Scenarios</a></li>
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
+    <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
     <li><a href="#quiz">Practice quiz (24 questions)</a></li>
   </ol>
@@ -399,7 +400,17 @@ details.smp .smp-read { margin:0 14px 12px; }
 <div class="flash" id="flashRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="traps">17. Common gotchas in one list</h2>
+<h2 id="examtraps">17. Exam gotchas: how wrong options are built</h2>
+<p>Scenario questions usually have one option that meets every requirement and three that look as if they do. Each pattern below shows why a wrong option looks right, why it's wrong, and what to check in the question before you choose.</p>
+<div id="gtRoot"></div>
+<h3>Spot the trap drill</h3>
+<p>Each card gives a requirement and a proposed option. Decide whether the option meets <em>every</em> requirement, or whether it's a trap. About half are valid.</p>
+<div id="drillScore" class="qscore">Drill: 0 / 0</div>
+<div class="quiz" id="drillRoot"></div>
+<button id="drillReset" class="alt" type="button">Reset drill</button>
+
+<!-- ============================================================ -->
+<h2 id="traps">18. Common gotchas in one list</h2>
 <div class="key"><ol>
 <li><strong>Tuning changes behaviour, not knowledge.</strong> Fresh or private facts need grounding.</li>
 <li><strong>The model never executes functions</strong>; your code does, and must check authorization.</li>
@@ -417,7 +428,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">18. Practice quiz (24 questions)</h2>
+<h2 id="quiz">19. Practice quiz (24 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -575,6 +586,33 @@ const cards = [
   ["Large changing corpus", "RAG"]
 ];
 
+const examGotchas = [
+  { p: "Tuning when grounding would do", looks: "Fine-tuning on your documents sounds like the way to make the model 'know' them.", wrong: "Tuning changes behaviour, not knowledge. It doesn't reliably add facts, can't keep them fresh, and gives no citations.", check: "If the stem mentions facts that change, private documents or citations, choose grounding or retrieval-augmented generation (RAG), not tuning." },
+  { p: "Grounding when the problem is behaviour", looks: "Retrieval makes answers more accurate, so it sounds like a fix for any quality problem.", wrong: "Adding facts doesn't teach a fixed output style, label set or tone. That needs better prompts and examples, structured output, and then supervised tuning if quality still falls short.", check: "Ask whether the model lacks information or does the task the wrong way. Knowledge problems need grounding; behaviour problems need prompting or tuning." },
+  { p: "Asking nicely instead of constraining", looks: "'IMPORTANT: return valid JSON' plus a retry loop sounds practical.", wrong: "Prose instructions still let the model drop fields or add text, so parsing keeps failing occasionally.", check: "For parse failures, look for response_mime_type set to JSON with a response_schema (enums, required fields)." },
+  { p: "The model runs the tool", looks: "The option describes Gemini 'calling the API' or 'issuing the refund'.", wrong: "With function calling, the model only returns a function name and arguments. Your code executes the call, so validation and authorization must live there.", check: "Reject options where the model's arguments are trusted without checks, or where the model is said to execute anything itself." },
+  { p: "The biggest model as the safe choice", looks: "The Pro tier is the most capable, so it seems least risky.", wrong: "It costs more and responds more slowly. For classification, extraction and routing, a Flash or Flash-Lite tier often meets the bar.", check: "Look for volume and cost constraints. The answer is usually the cheapest tier that passes your evaluation, or distillation when a large model works but costs too much." },
+  { p: "Wrong way to run the model", looks: "Self-deploying gives control; models as a service (MaaS) gives simplicity. Both sound reasonable.", wrong: "Self-deployed endpoints bill for nodes even when idle, which is wasteful for a spiky pilot. MaaS can't serve your own LoRA adapter or keep weights in your VPC.", check: "Custom weights, VPC control or steady high traffic point to self-deploying; no infrastructure team and spiky traffic point to MaaS." },
+  { p: "A capacity purchase for a cost problem", looks: "Provisioned Throughput sounds like the enterprise answer to any scale question.", wrong: "It buys reserved capacity and reliability, not a discount. A repeated long prompt prefix needs context caching, and a large non-urgent job needs batch inference.", check: "Separate the goal: avoiding 429 errors on steady production load means Provisioned Throughput; cutting token cost means caching, batch or a smaller tier." },
+  { p: "The wrong kind of memory", looks: "Pasting all past conversations into every prompt, or caching them, keeps everything available.", wrong: "It pays for every token on every request and dilutes the context. Sessions hold the current conversation; Memory Bank holds durable facts across sessions.", check: "'Earlier in this chat' points to Sessions; 'next week' or 'across conversations' points to Memory Bank." },
+  { p: "Multi-agent for its own sake", looks: "Several specialized agents sound more capable and modular.", wrong: "Extra agents add latency, cost and failure points when one agent with tools could do the job, and a fixed workflow suits steps known in advance.", check: "Split agents only when roles need genuinely different tools, instructions or permissions." },
+  { p: "A setting that sounds like a guarantee", looks: "Temperature 0 sounds deterministic, and a 'latest' model alias sounds like free upgrades.", wrong: "Temperature 0 reduces variation but doesn't guarantee identical outputs, and an auto-updating alias can change behaviour overnight with no code change.", check: "For stability, look for a pinned model version, structured output and evaluation before every upgrade." }
+];
+
+const drill = [
+  { s: "Support answers must reflect a product catalogue that changes every week, with citations.", o: "Ground responses with retrieval over the current catalogue, for example with RAG Engine or Agent Search.", ok: true, why: "Retrieval brings current facts into each request and can cite the source documents." },
+  { s: "An assistant must answer from internal HR policies that are revised every month.", o: "Fine-tune Gemini on the policy documents after each revision.", ok: false, why: "Tuning doesn't reliably teach facts or keep them current. Ground answers in the latest policies with retrieval." },
+  { s: "A labelling job must return exactly one of five category values and nothing else.", o: "Use structured output with an enum of the five values in the response schema.", ok: true, why: "A response schema constrains the output, so the model can only return an allowed value." },
+  { s: "Label millions of short reviews for sentiment at the lowest cost that still meets an accuracy target.", o: "Use the Pro tier because it's the most accurate model.", ok: false, why: "Start with the cheapest tier that passes evaluation; Flash-Lite or Flash usually suits simple classification." },
+  { s: "An assistant must report a customer's live account balance.", o: "Declare a function; when the model returns a function call, the app checks the user's permissions, calls the banking API and returns the result to the model.", ok: true, why: "The model proposes the call and your code executes it with validation and authorization." },
+  { s: "An agent can issue refunds through a tool.", o: "Let the tool accept whatever amount and customer ID the model supplies, since the model has read the refund policy.", ok: false, why: "Prompt injection can steer the model's arguments. Validate and authorize in code, and require approval for irreversible actions." },
+  { s: "Three million product descriptions must be rewritten by Monday, and nothing is user-facing.", o: "Buy Provisioned Throughput so the online calls don't hit quota limits.", ok: false, why: "Batch inference is asynchronous and discounted, which suits a large non-urgent job. Provisioned Throughput is for steady production traffic." },
+  { s: "Every request starts with the same 40-page style guide, followed by a short user question.", o: "Put the style guide first in the prompt and rely on implicit or explicit context caching.", ok: true, why: "Caching reuses the shared prefix at a discount and lowers latency, but only when the stable content comes first." },
+  { s: "One assistant answers billing questions with two read-only tools that share the same permissions.", o: "Split it into a planner agent, a billing agent and a reviewer agent.", ok: false, why: "Nothing differs in tools or permissions, so a single agent with tools is simpler, cheaper and faster." },
+  { s: "A shopping agent should recall a user's shoe size in a conversation next month.", o: "Store the preference in Memory Bank on Agent Runtime.", ok: true, why: "Memory Bank keeps durable user facts across sessions; Sessions only cover the current conversation." },
+  { s: "Production behaviour must not change unless the team has re-run its evaluations.", o: "Call an auto-updating model alias so the app always uses the newest version.", ok: false, why: "An alias can move to a new model without warning. Pin a specific version and evaluate before upgrading." },
+  { s: "Production traffic is steady and predictable, and occasional 429 errors at peak are unacceptable.", o: "Retry with exponential backoff and purchase Provisioned Throughput for the baseline load.", ok: true, why: "Backoff handles transient quota pressure, and reserved capacity guarantees throughput for predictable traffic." }
+];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const $ = id => document.getElementById(id);
@@ -585,6 +623,29 @@ scenarios.forEach(s => { const d = document.createElement("details"); d.classNam
     "<p><span class=\"lbl l-cause\">CAUSE</span>" + esc(s.cause) + "</p>" +
     "<p><span class=\"lbl l-fix\">FIX</span>" + esc(s.fix) + "</p></div>";
   scnRoot.appendChild(d); });
+const gtRoot = $("gtRoot");
+examGotchas.forEach((g, i) => { const d = document.createElement("details"); d.className = "scn";
+  d.innerHTML = "<summary>" + (i + 1) + ". " + esc(g.p) + "</summary><div class=\"body\">" +
+    "<p><span class=\"lbl l-sym\">LOOKS RIGHT</span>" + esc(g.looks) + "</p>" +
+    "<p><span class=\"lbl l-cause\">WHY IT'S WRONG</span>" + esc(g.wrong) + "</p>" +
+    "<p><span class=\"lbl l-fix\">CHECK</span>" + esc(g.check) + "</p></div>";
+  gtRoot.appendChild(d); });
+(() => { const root = $("drillRoot"), sc = $("drillScore"), st = {};
+  const upd = () => { sc.textContent = "Drill: " + Object.values(st).filter(Boolean).length + " / " + Object.keys(st).length + " answered (of " + drill.length + ")"; };
+  const render = () => { root.innerHTML = "";
+    drill.forEach((it, i) => { const d = document.createElement("div"); d.className = "q";
+      d.innerHTML = "<p><strong>Requirement:</strong> " + esc(it.s) + "</p><p><strong>Proposed:</strong> " + esc(it.o) + "</p>" +
+        "<button type=\"button\" data-i=\"" + i + "\" data-v=\"1\">Meets every requirement</button> " +
+        "<button type=\"button\" class=\"alt\" data-i=\"" + i + "\" data-v=\"0\">It's a trap</button><div class=\"fb\" id=\"dfb" + i + "\"></div>";
+      root.appendChild(d); });
+    upd(); };
+  root.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    const i = +b.dataset.i, ok = (b.dataset.v === "1") === drill[i].ok, fb = $("dfb" + i);
+    if (!(i in st)) st[i] = ok;
+    fb.style.display = "block"; fb.style.color = ok ? "#b5e08f" : "#f5aab4";
+    fb.textContent = (ok ? "Right. " : "Not quite. ") + (drill[i].ok ? "This option meets every requirement. " : "This is a trap. ") + drill[i].why; upd(); });
+  $("drillReset").onclick = () => { for (const k in st) delete st[k]; render(); };
+  render(); })();
 const tbody = document.querySelector("#cheatTable tbody");
 function drawCheat(f) { f = (f || "").toLowerCase();
   tbody.innerHTML = cheat.filter(r => !f || r.join(" ").toLowerCase().includes(f))

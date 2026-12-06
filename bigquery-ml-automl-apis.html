@@ -91,6 +91,7 @@
     <li><a href="#scenarios">Scenarios</a></li>
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
+    <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
     <li><a href="#quiz">Practice quiz (22 questions)</a></li>
   </ol>
@@ -355,7 +356,17 @@ details.smp .smp-read { margin:0 14px 12px; }
 <div class="flash" id="flashRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="traps">12. Common gotchas in one list</h2>
+<h2 id="examtraps">12. Exam gotchas: how wrong options are built</h2>
+<p>Scenario questions usually have one option that meets every requirement and three that look as if they do. Each pattern below shows why a wrong option looks right, why it's wrong, and what to check in the question before you choose.</p>
+<div id="gtRoot"></div>
+<h3>Spot the trap drill</h3>
+<p>Each card gives a requirement and a proposed option. Decide whether the option meets <em>every</em> requirement, or whether it's a trap. About half are valid.</p>
+<div id="drillScore" class="qscore">Drill: 0 / 0</div>
+<div class="quiz" id="drillRoot"></div>
+<button id="drillReset" class="alt" type="button">Reset drill</button>
+
+<!-- ============================================================ -->
+<h2 id="traps">13. Common gotchas in one list</h2>
 <div class="key"><ol>
 <li><strong>Data in BigQuery and a SQL team means BigQuery ML</strong>, not exporting CSVs to a custom job.</li>
 <li><strong>Use TRANSFORM</strong> so preprocessing travels with the model and serving can't drift from training.</li>
@@ -370,7 +381,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">13. Practice quiz (22 questions)</h2>
+<h2 id="quiz">14. Practice quiz (22 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -514,6 +525,33 @@ const cards = [
   ["First rung of the ladder", "Prebuilt API"]
 ];
 
+const examGotchas = [
+  { p: "Climbing the ladder too early", looks: "Custom training or AutoML promises the most control or the best accuracy.", wrong: "When a prebuilt API or BigQuery ML already meets every requirement, the heavier option adds labelling, code, training cost and serving to manage.", check: "Look for 'minimal effort', 'no ML expertise', 'analysts know SQL' or generic classes. Start at the lowest rung that meets every constraint." },
+  { p: "Staying too low on the ladder", looks: "A prebuilt API needs no training, so it seems like the least-effort answer.", wrong: "Prebuilt APIs return a fixed vocabulary. Vision API labels and Natural Language API categories can't learn your own product codes or internal ticket types.", check: "If the stem says 'our categories', 'company-specific' or names custom classes, move up to AutoML, Gemini prompting or a Document AI Custom Extractor." },
+  { p: "The export detour", looks: "Exporting BigQuery tables to CSV and training in a notebook or custom job feels flexible.", wrong: "It adds data movement, code and manual steps without meeting any requirement that BigQuery ML or a BigQuery-sourced AutoML dataset couldn't.", check: "If the data is already in BigQuery and nothing demands a custom architecture, prefer training in place." },
+  { p: "Batch tool for an online need, or the reverse", looks: "ML.PREDICT is the BigQuery ML prediction function, and endpoints are how models serve predictions.", wrong: "ML.PREDICT runs batch queries, so calling it per web request fails a latency requirement. An always-on endpoint for a nightly scoring job of millions of rows pays for idle capacity.", check: "Per-request, low-latency predictions: register with model_registry='VERTEX_AI' and deploy to an endpoint. Scheduled scoring of whole tables: ML.PREDICT or batch inference." },
+  { p: "Granting the wrong identity", looks: "Giving yourself a bigger BigQuery role is the usual reaction to a permission error.", wrong: "A remote model calls Agent Platform as the BigQuery connection's service account, not as you, so your own role changes nothing.", check: "When a remote model or ML.GENERATE_TEXT call fails with permission denied, grant the Agent Platform user role to the connection's service account." },
+  { p: "Preprocessing that doesn't travel with the model", looks: "A separate SQL view, or code in the application, can apply the same scaling and bucketing.", wrong: "Two copies of the preprocessing drift apart, which causes training-serving skew.", check: "If the stem says predictions must use exactly the training transformations, the answer puts them in the TRANSFORM clause." },
+  { p: "The default split on time-ordered data", looks: "AUTO_SPLIT is the default, and raising the evaluation fraction sounds more rigorous.", wrong: "A random split lets the model train on rows from after the ones it's evaluated on, so the metrics overstate real performance.", check: "Look for dates, forecasting or 'next month'. Use data_split_method='SEQ' or a custom time-based split column." },
+  { p: "A retired or unsupported option", looks: "AutoML text classification, or BigQuery ML on raw images, sounds like a natural fit for the task.", wrong: "Legacy AutoML text is retired, and BigQuery ML isn't built for raw images, audio or video, so these options can't be built as described.", check: "For text with custom categories, think Gemini prompting or tuning. For raw images, think AutoML image, Gemini or custom training." },
+  { p: "Training a model when a customization feature exists", looks: "A custom translation or speech model sounds like the thorough fix for wrong terminology.", wrong: "It needs data and training when a glossary or speech model adaptation fixes the problem with no training at all.", check: "'Keep brand names untranslated' points to a Translation glossary; 'recognize product codes or jargon' points to Speech-to-Text adaptation with phrase sets." },
+  { p: "An objective that ignores the rare class", looks: "Maximizing accuracy sounds like the obvious goal for a classifier.", wrong: "With very few positives, a model can score high accuracy while missing most of them.", check: "If positives are rare (fraud, defects, churn), set the AutoML objective to maximize AU-PRC (area under the precision-recall curve) and choose the threshold from validation results." }
+];
+
+const drill = [
+  { s: "Read printed serial numbers from photos of shipping labels; no custom classes are needed.", o: "Use Cloud Vision API text detection.", ok: true, why: "OCR on photos is a generic task the prebuilt API already handles, with nothing to train." },
+  { s: "Sort warehouse photos into 30 company-specific part categories, with 6,000 labelled photos and no ML engineers.", o: "Use Cloud Vision API label detection.", ok: false, why: "Vision API labels are a fixed general vocabulary. Custom categories with labelled photos point to AutoML image classification." },
+  { s: "A mobile app needs a prediction from a BigQuery ML model on every screen load, within about 100 ms.", o: "Call ML.PREDICT through the BigQuery API for each request.", ok: false, why: "ML.PREDICT is built for batch queries. Register the model in Model Registry and deploy it to an endpoint for online serving." },
+  { s: "Analysts who know SQL want a churn classifier on a customer table already in BigQuery, scored nightly.", o: "Train a BOOSTED_TREE_CLASSIFIER in BigQuery ML and score with ML.PREDICT in a scheduled query.", ok: true, why: "Training and batch scoring stay in the warehouse, in SQL, with no endpoint to pay for." },
+  { s: "ML.GENERATE_TEXT on a remote Gemini model returns permission denied, although you are a project owner.", o: "Grant yourself the BigQuery Admin role.", ok: false, why: "The call runs as the BigQuery connection's service account. Grant that service account the Agent Platform user role." },
+  { s: "The scaling and bucketing used in training must be applied identically at prediction time.", o: "Put the preprocessing in the model's TRANSFORM clause.", ok: true, why: "TRANSFORM stores the preprocessing with the model, so ML.PREDICT applies the same steps automatically." },
+  { s: "Produce weekly demand forecasts for 4,000 stores from BigQuery with minimal engineering.", o: "Train one ARIMA_PLUS model with store_id as the time_series_id_col.", ok: true, why: "One SQL statement fits a forecast per store, with seasonality and holidays handled." },
+  { s: "Predict next month's returns from three years of daily orders without leaking future data into training.", o: "Keep data_split_method at AUTO_SPLIT and raise the evaluation fraction.", ok: false, why: "A random split still mixes future rows into training. Use SEQ or a custom time-based split." },
+  { s: "Product and brand names must stay untranslated across a translated catalogue.", o: "Train a custom translation model on past catalogues.", ok: false, why: "A Translation Advanced glossary pins those terms with no training." },
+  { s: "Tag 2 million support tickets in BigQuery into 14 internal categories, with only 40 labelled examples.", o: "Create a remote Gemini model and classify with a few-shot prompt through AI.GENERATE or ML.GENERATE_TEXT.", ok: true, why: "Prompting handles custom categories without a large labelled set, and it runs as SQL over the table." },
+  { s: "An AutoML tabular fraud model trained on data with 0.3% positives must catch more fraud.", o: "Set the optimization objective to maximize accuracy.", ok: false, why: "Accuracy rewards predicting 'not fraud' for everything. Maximize AU-PRC and then tune the threshold." },
+  { s: "A BigQuery ML model must run inside an on-premises service with no call to Google Cloud at prediction time.", o: "Use EXPORT MODEL to write it to Cloud Storage, then serve the exported artifact on-premises.", ok: true, why: "Export produces a TensorFlow SavedModel or XGBoost booster you can serve anywhere." }
+];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const $ = id => document.getElementById(id);
@@ -524,6 +562,29 @@ scenarios.forEach(s => { const d = document.createElement("details"); d.classNam
     "<p><span class=\"lbl l-cause\">CAUSE</span>" + esc(s.cause) + "</p>" +
     "<p><span class=\"lbl l-fix\">FIX</span>" + esc(s.fix) + "</p></div>";
   scnRoot.appendChild(d); });
+const gtRoot = $("gtRoot");
+examGotchas.forEach((g, i) => { const d = document.createElement("details"); d.className = "scn";
+  d.innerHTML = "<summary>" + (i + 1) + ". " + esc(g.p) + "</summary><div class=\"body\">" +
+    "<p><span class=\"lbl l-sym\">LOOKS RIGHT</span>" + esc(g.looks) + "</p>" +
+    "<p><span class=\"lbl l-cause\">WHY IT'S WRONG</span>" + esc(g.wrong) + "</p>" +
+    "<p><span class=\"lbl l-fix\">CHECK</span>" + esc(g.check) + "</p></div>";
+  gtRoot.appendChild(d); });
+(() => { const root = $("drillRoot"), sc = $("drillScore"), st = {};
+  const upd = () => { sc.textContent = "Drill: " + Object.values(st).filter(Boolean).length + " / " + Object.keys(st).length + " answered (of " + drill.length + ")"; };
+  const render = () => { root.innerHTML = "";
+    drill.forEach((it, i) => { const d = document.createElement("div"); d.className = "q";
+      d.innerHTML = "<p><strong>Requirement:</strong> " + esc(it.s) + "</p><p><strong>Proposed:</strong> " + esc(it.o) + "</p>" +
+        "<button type=\"button\" data-i=\"" + i + "\" data-v=\"1\">Meets every requirement</button> " +
+        "<button type=\"button\" class=\"alt\" data-i=\"" + i + "\" data-v=\"0\">It's a trap</button><div class=\"fb\" id=\"dfb" + i + "\"></div>";
+      root.appendChild(d); });
+    upd(); };
+  root.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    const i = +b.dataset.i, ok = (b.dataset.v === "1") === drill[i].ok, fb = $("dfb" + i);
+    if (!(i in st)) st[i] = ok;
+    fb.style.display = "block"; fb.style.color = ok ? "#b5e08f" : "#f5aab4";
+    fb.textContent = (ok ? "Right. " : "Not quite. ") + (drill[i].ok ? "This option meets every requirement. " : "This is a trap. ") + drill[i].why; upd(); });
+  $("drillReset").onclick = () => { for (const k in st) delete st[k]; render(); };
+  render(); })();
 const tbody = document.querySelector("#cheatTable tbody");
 function drawCheat(f) { f = (f || "").toLowerCase();
   tbody.innerHTML = cheat.filter(r => !f || r.join(" ").toLowerCase().includes(f))

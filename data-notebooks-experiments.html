@@ -91,6 +91,7 @@
     <li><a href="#scenarios">Scenarios</a></li>
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
+    <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
     <li><a href="#quiz">Practice quiz (20 questions)</a></li>
   </ol>
@@ -253,7 +254,17 @@ aiplatform.get_experiment_df()        # compare runs as a DataFrame</code></pre>
 <div class="flash" id="flashRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="traps">12. Common gotchas in one list</h2>
+<h2 id="examtraps">12. Exam gotchas: how wrong options are built</h2>
+<p>Scenario questions usually have one option that meets every requirement and three that look as if they do. Each pattern below shows why a wrong option looks right, why it's wrong, and what to check in the question before you choose.</p>
+<div id="gtRoot"></div>
+<h3>Spot the trap drill</h3>
+<p>Each card gives a requirement and a proposed option. Decide whether the option meets <em>every</em> requirement, or whether it's a trap. About half are valid.</p>
+<div id="drillScore" class="qscore">Drill: 0 / 0</div>
+<div class="quiz" id="drillRoot"></div>
+<button id="drillReset" class="alt" type="button">Reset drill</button>
+
+<!-- ============================================================ -->
+<h2 id="traps">13. Common gotchas in one list</h2>
 <div class="key"><ol>
 <li><strong>Dataflow for big batch and streaming with one codebase; Dataproc for existing Spark.</strong></li>
 <li><strong>Feature Store is BigQuery-native now</strong>: offline in BigQuery, online via feature views.</li>
@@ -269,7 +280,7 @@ aiplatform.get_experiment_df()        # compare runs as a DataFrame</code></pre>
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">13. Practice quiz (20 questions)</h2>
+<h2 id="quiz">14. Practice quiz (20 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -399,6 +410,33 @@ const cards = [
   ["Is dropping the name column enough?", "No: quasi-identifiers and free text"]
 ];
 
+const examGotchas = [
+  { p: "Right tool, wrong scale", looks: "pandas in a notebook, or a single large VM, is a familiar and quick way to transform data.", wrong: "It can't handle terabytes or a live stream. The reverse also appears: a Dataflow pipeline offered for a few megabytes that fit in memory, which adds cost and code for nothing.", check: "Look for the data size and whether the stem says streaming, batch or both. Large or streaming data with one codebase points to Dataflow; small exploratory data points to a notebook." },
+  { p: "Greenfield answer to a migration question", looks: "Dataflow is the modern, serverless choice for batch and streaming pipelines.", wrong: "When the team already has hundreds of Spark jobs, rewriting them in Apache Beam adds months of work that the stem never asked for.", check: "Words like 'existing Spark code', 'lift and shift' or 'minimal changes' point to Dataproc or Serverless for Apache Spark." },
+  { p: "A real control matched to the wrong threat", looks: "CMEK (customer-managed encryption keys), IAM and VPC Service Controls all sound protective.", wrong: "Each solves a different problem. CMEK controls who holds the keys but authorized readers still see plaintext; IAM decides who can read but doesn't stop an authorized user copying data out; VPC Service Controls stops exfiltration but doesn't mask a column.", check: "Name the threat first: users seeing PII (Sensitive Data Protection or masking), data leaving the organization (VPC Service Controls), key ownership (CMEK)." },
+  { p: "Half of de-identification", looks: "Dropping the name and email columns removes the obvious personal data.", wrong: "Personally identifiable information (PII) still hides in free-text notes, IDs and combinations of quasi-identifiers such as ZIP code, birth date and gender.", check: "If the stem mentions free text, notes or re-identification risk, the answer needs Sensitive Data Protection inspection and transformation, not a column drop." },
+  { p: "A simple join that leaks the future", looks: "Joining labels to the customer feature table on customer ID is the obvious way to build a training set.", wrong: "The feature table holds today's values, so each training row sees information from after its label date. Offline metrics look great and production results disappoint.", check: "Look for label timestamps or 'as of'. The right option uses point-in-time lookups from the Feature Store offline data or filters features to before each label." },
+  { p: "Two codebases for one feature", looks: "Recomputing a feature in the serving application keeps prediction latency low and avoids another service.", wrong: "The same feature is now defined twice, and the two versions drift apart, which causes training-serving skew.", check: "If the stem says training and serving must use the same features, prefer one definition in the Feature Store with online serving through feature views." },
+  { p: "Prototype promoted to production", looks: "Scheduling the notebook that already trains the model is the fastest way to automate it.", wrong: "A scheduled notebook has no validation gates, lineage or alerting, so it fails 'production', 'repeatable' or 'auditable' requirements.", check: "Words like 'production', 'every night with validation' or 'lineage' point to a pipeline, not a notebook execution." },
+  { p: "The wrong identity", looks: "Running every notebook as one shared service account, or pasting a personal key into a cell, gets the code working quickly.", wrong: "A shared broad identity hides who did what, and keys in cells leak to anyone who opens the notebook.", check: "For attributable personal work, use single-user access. For automation, use a least-privilege service account. Keys always belong in Secret Manager." },
+  { p: "Swapped tracking tools", looks: "Experiments, TensorBoard, ML Metadata and Model Registry all record something about training.", wrong: "Each answers a different question, and distractors attach the right tool to the wrong question, such as Model Registry for loss curves or Experiments for production lineage.", check: "Compare runs: Experiments. Curves and profiles: TensorBoard. Which data and pipeline run made a model: ML Metadata lineage. Which version is serving: Model Registry." },
+  { p: "Hardware for an input problem", looks: "Adding GPUs sounds like the direct fix for slow training.", wrong: "If the job reads millions of tiny files or reads across regions, the accelerators are waiting on input, and more of them wait too.", check: "Look for low GPU utilization, small files or mismatched regions. Shard into TFRecord or Parquet, prefetch, and co-locate data and compute." }
+];
+
+const drill = [
+  { s: "Build features from several terabytes of daily clickstream for both a nightly backfill and a live stream, using one codebase.", o: "Write an Apache Beam pipeline and run it on Dataflow.", ok: true, why: "Beam runs the same code in batch and streaming, and Dataflow autoscales it." },
+  { s: "Move 200 existing PySpark feature jobs to Google Cloud this quarter with minimal code changes.", o: "Rewrite the jobs as Apache Beam pipelines on Dataflow.", ok: false, why: "A rewrite contradicts 'minimal changes'. Dataproc or Serverless for Apache Spark runs the existing code." },
+  { s: "Data scientists must not see customer phone numbers that appear inside free-text support notes.", o: "Encrypt the BigQuery dataset with customer-managed encryption keys (CMEK).", ok: false, why: "CMEK controls the keys, but anyone allowed to read the table still sees plaintext. Sensitive Data Protection finds and transforms PII inside free text." },
+  { s: "Analysts must see a masked email column while the fraud team sees real values, in the same BigQuery table.", o: "Attach a policy tag with a dynamic data masking rule to the email column.", ok: true, why: "Policy tags with masking apply per user group in place, with no table copies." },
+  { s: "Build a training set where each row has the customer's features as they were on the label date.", o: "Join the labels with the current customer feature table on customer ID.", ok: false, why: "Current values leak information from after the label date. Use point-in-time lookups." },
+  { s: "Online predictions must use the same feature definitions as training, with millisecond lookups by customer ID.", o: "Register the BigQuery sources as Feature Store feature groups and serve from an online store through feature views.", ok: true, why: "One definition feeds both offline training data and low-latency online serving, which removes a source of skew." },
+  { s: "Retrain a production model every night with data validation, lineage and alerting on failure.", o: "Schedule the prototyping notebook to run nightly in Colab Enterprise.", ok: false, why: "A notebook execution has no validation gates or lineage. A pipeline meets every part of the requirement." },
+  { s: "Training reads four million small JPEG files and GPU utilization sits near 25%.", o: "Pack the images into larger TFRecord shards and prefetch them in parallel.", ok: true, why: "Per-file overhead is starving the GPUs; fewer, larger files stream efficiently." },
+  { s: "A notebook calls a third-party API, and the key must not be visible to anyone who opens the notebook.", o: "Store the key in Secret Manager and let the notebook's service account read it at run time.", ok: true, why: "The secret stays out of the code and access is controlled by IAM." },
+  { s: "Auditors need every action on personal Workbench instances attributed to the data scientist who ran it.", o: "Run all instances as one shared service account with the Editor role.", ok: false, why: "A shared identity hides who acted and grants too much. Single-user access with end-user credentials makes actions attributable." },
+  { s: "An auditor asks which dataset version and pipeline run produced the model that is serving now.", o: "Compare runs in the Experiments table.", ok: false, why: "Experiments compares parameters and metrics. Lineage from data to model lives in ML Metadata, linked from Model Registry and the pipeline run." },
+  { s: "Find out why training loss stopped improving at epoch 12 in one run.", o: "Open the run in Agent Platform TensorBoard and inspect its loss curves and profile.", ok: true, why: "TensorBoard is the tool for training curves and performance profiles." }
+];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const $ = id => document.getElementById(id);
@@ -409,6 +447,29 @@ scenarios.forEach(s => { const d = document.createElement("details"); d.classNam
     "<p><span class=\"lbl l-cause\">CAUSE</span>" + esc(s.cause) + "</p>" +
     "<p><span class=\"lbl l-fix\">FIX</span>" + esc(s.fix) + "</p></div>";
   scnRoot.appendChild(d); });
+const gtRoot = $("gtRoot");
+examGotchas.forEach((g, i) => { const d = document.createElement("details"); d.className = "scn";
+  d.innerHTML = "<summary>" + (i + 1) + ". " + esc(g.p) + "</summary><div class=\"body\">" +
+    "<p><span class=\"lbl l-sym\">LOOKS RIGHT</span>" + esc(g.looks) + "</p>" +
+    "<p><span class=\"lbl l-cause\">WHY IT'S WRONG</span>" + esc(g.wrong) + "</p>" +
+    "<p><span class=\"lbl l-fix\">CHECK</span>" + esc(g.check) + "</p></div>";
+  gtRoot.appendChild(d); });
+(() => { const root = $("drillRoot"), sc = $("drillScore"), st = {};
+  const upd = () => { sc.textContent = "Drill: " + Object.values(st).filter(Boolean).length + " / " + Object.keys(st).length + " answered (of " + drill.length + ")"; };
+  const render = () => { root.innerHTML = "";
+    drill.forEach((it, i) => { const d = document.createElement("div"); d.className = "q";
+      d.innerHTML = "<p><strong>Requirement:</strong> " + esc(it.s) + "</p><p><strong>Proposed:</strong> " + esc(it.o) + "</p>" +
+        "<button type=\"button\" data-i=\"" + i + "\" data-v=\"1\">Meets every requirement</button> " +
+        "<button type=\"button\" class=\"alt\" data-i=\"" + i + "\" data-v=\"0\">It's a trap</button><div class=\"fb\" id=\"dfb" + i + "\"></div>";
+      root.appendChild(d); });
+    upd(); };
+  root.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    const i = +b.dataset.i, ok = (b.dataset.v === "1") === drill[i].ok, fb = $("dfb" + i);
+    if (!(i in st)) st[i] = ok;
+    fb.style.display = "block"; fb.style.color = ok ? "#b5e08f" : "#f5aab4";
+    fb.textContent = (ok ? "Right. " : "Not quite. ") + (drill[i].ok ? "This option meets every requirement. " : "This is a trap. ") + drill[i].why; upd(); });
+  $("drillReset").onclick = () => { for (const k in st) delete st[k]; render(); };
+  render(); })();
 const tbody = document.querySelector("#cheatTable tbody");
 function drawCheat(f) { f = (f || "").toLowerCase();
   tbody.innerHTML = cheat.filter(r => !f || r.join(" ").toLowerCase().includes(f))

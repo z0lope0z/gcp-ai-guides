@@ -97,6 +97,7 @@
     <li><a href="#scenarios">Scenarios</a></li>
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
+    <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
     <li><a href="#quiz">Practice quiz (24 questions)</a></li>
   </ol>
@@ -320,7 +321,17 @@
 <div class="flash" id="flashRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="traps">18. Common gotchas in one list</h2>
+<h2 id="examtraps">18. Exam gotchas: how wrong options are built</h2>
+<p>Scenario questions usually have one option that meets every requirement and three that look as if they do. Each pattern below shows why a wrong option looks right, why it's wrong, and what to check in the question before you choose.</p>
+<div id="gtRoot"></div>
+<h3>Spot the trap drill</h3>
+<p>Each card gives a requirement and a proposed option. Decide whether the option meets <em>every</em> requirement, or whether it's a trap. About half are valid.</p>
+<div id="drillScore" class="qscore">Drill: 0 / 0</div>
+<div class="quiz" id="drillRoot"></div>
+<button id="drillReset" class="alt" type="button">Reset drill</button>
+
+<!-- ============================================================ -->
+<h2 id="traps">19. Common gotchas in one list</h2>
 <div class="key"><ol>
 <li><strong>Both errors high = bias; big gap = variance.</strong> The fixes are opposite.</li>
 <li><strong>More data fixes variance, not bias.</strong></li>
@@ -339,7 +350,7 @@
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">19. Practice quiz (24 questions)</h2>
+<h2 id="quiz">20. Practice quiz (24 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -506,6 +517,35 @@ const questions = [
 ];
 
 const samples = [];
+
+const examGotchas = [
+  { p: "The fix for the opposite problem", looks: "Regularization, dropout and early stopping are respected techniques, and so is 'use a bigger model'.", wrong: "They pull in opposite directions. Adding regularization to an underfitting model (both errors high) makes it worse; adding capacity to an overfitting model (large gap) widens the gap.", check: "Read the two error numbers first: both high and close means bias, so add capacity or features; low training error with a big gap means variance, so regularize or add data." },
+  { p: "More data when the curves say it won't help", looks: "Collecting more data sounds like a safe improvement in any situation.", wrong: "More data reduces variance, not bias. If training and validation error are both high and flat as data grows, extra rows add cost without improvement.", check: "Look at the learning curve: a gap that's still closing means data helps; two flat, high curves mean change the model or features." },
+  { p: "A metric that ignores prevalence", looks: "ROC AUC and accuracy are familiar, single numbers that look excellent on the stem's data.", wrong: "On rare events, accuracy rewards predicting the majority, and ROC AUC can stay high while most alerts are false because it never mixes the two classes.", check: "Find the positive rate in the stem. If positives are rare, prefer PR AUC and precision or recall at an operating point." },
+  { p: "A metric that ignores the stated cost", looks: "F1 balances precision and recall, and the default 0.5 threshold seems neutral.", wrong: "The stem gave asymmetric costs (a miss costs 500, a false alarm costs 20) or a capacity limit (300 reviews per day). A balanced metric or default threshold ignores that information.", check: "If the stem prices errors or limits alert volume, choose the threshold on validation data from expected cost or that limit." },
+  { p: "Precision and recall swapped", looks: "The option names the right family of metrics and uses confident language.", wrong: "It optimizes the wrong one: maximizing precision for disease screening where misses are dangerous, or maximizing recall for a spam filter where losing real mail is the main complaint.", check: "Ask which error the stem says hurts more. Costly misses mean recall; costly false alarms mean precision." },
+  { p: "Good ranking mistaken for good probabilities", looks: "A high AUC suggests the scores are trustworthy.", wrong: "AUC measures ranking only. Class weights, resampling, boosting and overconfident networks can rank well while their probabilities are far from observed rates.", check: "If scores are used as probabilities (expected cost, risk shown to people, combining models), check calibration with a reliability diagram and fix it with Platt scaling or isotonic regression." },
+  { p: "Choices made on the test set", looks: "Tuning the threshold or hyperparameters on the test set uses the most realistic data available.", wrong: "Any choice made by looking at a dataset uses it up. The test score then becomes optimistic and no longer estimates production performance.", check: "Hyperparameters, features and thresholds come from validation data or cross-validation; the test set is scored once at the end." },
+  { p: "Shuffled cross-validation on time series", looks: "k-fold cross-validation sounds more rigorous than a single hold-out.", wrong: "Shuffling time-ordered data trains on the future and validates on the past, so the estimate is too optimistic for forecasting.", check: "If the data is ordered in time, use rolling or expanding-window validation (backtesting) with no shuffling." },
+  { p: "A regression metric that misbehaves on the data", looks: "MAPE is easy to explain as a percentage, and RMSE is the common default.", wrong: "MAPE blows up when actual values are near zero (intermittent demand), and RMSE lets a few huge misses dominate when the stem says outliers shouldn't drive decisions.", check: "Look for zeros or near-zero actuals (prefer WAPE or MAE), and for whether large misses are disproportionately costly (RMSE) or not (MAE)." },
+  { p: "An offline win treated as a launch decision", looks: "A higher offline NDCG or AUC is a concrete, measurable improvement.", wrong: "Offline metrics are proxies. The stem's goal is revenue, retention or click-through, which only an online experiment measures.", check: "If the goal is a business outcome, the deciding evidence is an A/B test on that outcome, not the offline metric." }
+];
+
+const drill = [
+  { s: "Training error is 4% and validation error is 19%; both have been stable for the last 20 epochs.", o: "Add L2 regularization or dropout, and collect more training data.", ok: true, why: "A large gap between low training error and higher validation error is variance; regularization and more data reduce it." },
+  { s: "Training and validation error are both around 30% and nearly equal.", o: "Increase dropout and stop training earlier.", ok: false, why: "Both errors high and close together is bias. More regularization makes underfitting worse; add capacity or better features." },
+  { s: "Screening for a serious disease, where missing a sick patient is far worse than ordering a follow-up test.", o: "Choose the threshold that maximizes precision.", ok: false, why: "Costly misses call for high recall. Maximizing precision raises the threshold and misses more sick patients." },
+  { s: "Choose between defect detectors for a line where 0.3% of parts are defective.", o: "Compare the models' PR AUC on the same test set at the real defect rate.", ok: true, why: "PR AUC focuses on the rare class, and using the same test set keeps the prevalence baseline comparable." },
+  { s: "The fraud review team can handle at most 300 alerts per day.", o: "On validation data, pick the threshold that produces about 300 alerts per day, then check the recall it gives.", ok: true, why: "A hard capacity limit sets the operating point; recall at that point tells you what the limit costs." },
+  { s: "A model trained with class weights will show its scores to underwriters as default probabilities.", o: "Its ROC AUC is 0.93, so use the scores as probabilities directly.", ok: false, why: "AUC measures ranking, and class weights distort probabilities. Recalibrate on validation data before showing scores as probabilities." },
+  { s: "Estimate how a daily demand forecaster will perform next quarter.", o: "Run shuffled 10-fold cross-validation over all days.", ok: false, why: "Shuffling lets the model train on the future. Backtest with rolling or expanding windows in time order." },
+  { s: "Pick a learning rate and a decision threshold, then report an unbiased final score.", o: "Make both choices on validation data and score the untouched test set once at the end.", ok: true, why: "Keeping the test set out of every decision keeps its score an honest estimate." },
+  { s: "Training loss for a recurrent network turns into NaN after a few hundred steps.", o: "Lower the learning rate, clip gradients, and check the inputs for NaN or infinite values.", ok: true, why: "Exploding gradients and bad inputs are the usual causes of NaN loss, and these steps address both." },
+  { s: "Report forecast accuracy for products that often sell zero units on a given day.", o: "Use MAPE as the headline metric.", ok: false, why: "MAPE divides by the actual value, so it breaks near zero. WAPE or MAE handle intermittent demand." },
+  { s: "A new ranking model raises offline NDCG; the business goal is revenue per session.", o: "Roll it out to all users because NDCG improved.", ok: false, why: "NDCG is a proxy. Run an A/B test on revenue per session before launching." },
+  { s: "A 20-class classifier where several rare classes matter as much as the common ones.", o: "Report macro-averaged recall and F1 alongside accuracy.", ok: true, why: "Macro averages weight every class equally, so failure on rare classes shows up instead of being hidden by accuracy." }
+];
+
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const $ = id => document.getElementById(id);
 const scnRoot = $("scnRoot");
@@ -515,6 +555,29 @@ scenarios.forEach(s => { const d = document.createElement("details"); d.classNam
     "<p><span class=\"lbl l-cause\">CAUSE</span>" + esc(s.cause) + "</p>" +
     "<p><span class=\"lbl l-fix\">FIX</span>" + esc(s.fix) + "</p></div>";
   scnRoot.appendChild(d); });
+const gtRoot = $("gtRoot");
+examGotchas.forEach((g, i) => { const d = document.createElement("details"); d.className = "scn";
+  d.innerHTML = "<summary>" + (i + 1) + ". " + esc(g.p) + "</summary><div class=\"body\">" +
+    "<p><span class=\"lbl l-sym\">LOOKS RIGHT</span>" + esc(g.looks) + "</p>" +
+    "<p><span class=\"lbl l-cause\">WHY IT'S WRONG</span>" + esc(g.wrong) + "</p>" +
+    "<p><span class=\"lbl l-fix\">CHECK</span>" + esc(g.check) + "</p></div>";
+  gtRoot.appendChild(d); });
+(() => { const root = $("drillRoot"), sc = $("drillScore"), st = {};
+  const upd = () => { sc.textContent = "Drill: " + Object.values(st).filter(Boolean).length + " / " + Object.keys(st).length + " answered (of " + drill.length + ")"; };
+  const render = () => { root.innerHTML = "";
+    drill.forEach((it, i) => { const d = document.createElement("div"); d.className = "q";
+      d.innerHTML = "<p><strong>Requirement:</strong> " + esc(it.s) + "</p><p><strong>Proposed:</strong> " + esc(it.o) + "</p>" +
+        "<button type=\"button\" data-i=\"" + i + "\" data-v=\"1\">Meets every requirement</button> " +
+        "<button type=\"button\" class=\"alt\" data-i=\"" + i + "\" data-v=\"0\">It's a trap</button><div class=\"fb\" id=\"dfb" + i + "\"></div>";
+      root.appendChild(d); });
+    upd(); };
+  root.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    const i = +b.dataset.i, ok = (b.dataset.v === "1") === drill[i].ok, fb = $("dfb" + i);
+    if (!(i in st)) st[i] = ok;
+    fb.style.display = "block"; fb.style.color = ok ? "#b5e08f" : "#f5aab4";
+    fb.textContent = (ok ? "Right. " : "Not quite. ") + (drill[i].ok ? "This option meets every requirement. " : "This is a trap. ") + drill[i].why; upd(); });
+  $("drillReset").onclick = () => { for (const k in st) delete st[k]; render(); };
+  render(); })();
 const tbody = document.querySelector("#cheatTable tbody");
 function drawCheat(f) { f = (f || "").toLowerCase();
   tbody.innerHTML = cheat.filter(r => !f || r.join(" ").toLowerCase().includes(f))

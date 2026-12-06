@@ -64,9 +64,14 @@ Every file follows these rules:
 10. **Scenarios**: `details.scn` with DIAGNOSE / CAUSE / FIX.
 11. **Searchable reference**: `#search` input filtering a two-column `#cheatTable`.
 12. **Flashcards**: a `.flash` grid of click-to-flip `.fc` cards.
-13. **Common gotchas / exam traps in one list**: an ordered list, one bolded rule
+13. **Exam gotchas: how wrong options are built** (`#examtraps`): 7–10
+    expandable patterns (LOOKS RIGHT / WHY IT'S WRONG / CHECK) for how
+    distractors are built on this topic, then a "spot the trap" drill of 10–12
+    requirement-plus-option cards where the learner decides "meets every
+    requirement" or "it's a trap". About half should be valid.
+14. **Common gotchas / exam traps in one list**: an ordered list, one bolded rule
     per item plus a short reason.
-14. **Practice quiz**: sticky `#score`, `#quizRoot`, `#resetBtn`. 25–55 original
+15. **Practice quiz**: sticky `#score`, `#quizRoot`, `#resetBtn`. 25–55 original
     questions in the exam's style, each with an explanation.
 
 Number the `<h2>` headings and keep the TOC, heading text and quiz count
@@ -91,6 +96,8 @@ const picks = [[requirement, useThis, why, notThis], ...];        // chooser
 const scenarios = [{ t, diag, cause, fix }, ...];                 // scenarios
 const cheat = [[termOrCommand, meaning], ...];                     // reference
 const cards = [[front, back], ...];                                // flashcards
+const examGotchas = [{ p, looks, wrong, check }, ...];             // exam gotchas
+const drill = [{ s, o, ok, why }, ...];                            // spot-the-trap drill
 const questions = [{ q, opts: [4 strings], a: correctIndex, why }, ...]; // quiz
 ```
 

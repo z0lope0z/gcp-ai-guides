@@ -88,6 +88,7 @@
     <li><a href="#scenarios">Scenarios</a></li>
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
+    <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
     <li><a href="#quiz">Practice quiz (16 questions)</a></li>
   </ol>
@@ -200,7 +201,17 @@
 <div class="flash" id="flashRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="traps">9. Common gotchas in one list</h2>
+<h2 id="examtraps">9. Exam gotchas: how wrong options are built</h2>
+<p>Scenario questions usually have one option that meets every requirement and three that look as if they do. Each pattern below shows why a wrong option looks right, why it's wrong, and what to check in the question before you choose.</p>
+<div id="gtRoot"></div>
+<h3>Spot the trap drill</h3>
+<p>Each card gives a requirement and a proposed option. Decide whether the option meets <em>every</em> requirement, or whether it's a trap. About half are valid.</p>
+<div id="drillScore" class="qscore">Drill: 0 / 0</div>
+<div class="quiz" id="drillRoot"></div>
+<button id="drillReset" class="alt" type="button">Reset drill</button>
+
+<!-- ============================================================ -->
+<h2 id="traps">10. Common gotchas in one list</h2>
 <div class="key"><ol>
 <li><strong>Old and new names are the same product</strong>: Vertex AI = Agent Platform; Composer = Managed Airflow; DLP = Sensitive Data Protection.</li>
 <li><strong>Lowest rung that meets every requirement</strong>; extra custom work is the usual wrong answer.</li>
@@ -213,7 +224,7 @@
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">10. Practice quiz (16 questions)</h2>
+<h2 id="quiz">11. Practice quiz (16 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -324,6 +335,35 @@ const questions = [
 ];
 
 const samples = [];
+
+const examGotchas = [
+  { p: "Works, but with more custom work", looks: "It's technically valid and often more flexible: a custom TensorFlow job, a hand-built Kubeflow cluster or a self-managed serving stack.", wrong: "Another option meets every stated requirement with less code and less infrastructure to run, and Google's questions reward the least effort that satisfies all constraints.", check: "Climb the managed ladder (prebuilt API, BigQuery ML or AutoML, Gemini, managed custom training, self-managed) and stop at the first rung that covers everything in the stem." },
+  { p: "Ignores the keyword that decides the question", looks: "The design is sensible in general.", wrong: "It contradicts the one adjective the stem stressed: an always-on GPU endpoint for 'cost-effective' weekly scoring, a batch job for 'lowest latency', or a custom training script for 'minimal code'.", check: "Underline words such as 'minimal code', 'lowest latency', 'cost-effective', 'fastest time to market' and 'without retraining', and reject any option that works against them." },
+  { p: "Solves the problem, drops a constraint", looks: "It fixes the main problem in the stem.", wrong: "Stems often carry two or three constraints (accurate and explainable, private and low latency, automated and auditable). The option satisfies the headline need and quietly fails a secondary one.", check: "Write the constraints down as a checklist before reading the options, and eliminate any option that misses one of them." },
+  { p: "Moves the data to the code", looks: "Exporting tables to Cloud Storage and training in a notebook or custom job is a familiar workflow.", wrong: "When the data already lives in BigQuery and the team knows SQL, exporting adds pipelines, copies and permissions to manage without meeting any extra requirement.", check: "Ask where the data lives and what the team already knows. BigQuery data and SQL skills point to BigQuery ML or BigQuery-sourced training." },
+  { p: "Tuning where grounding is needed", looks: "Fine-tuning sounds like the thorough way to teach a model your content.", wrong: "Tuning changes behaviour, style and format; it doesn't keep facts current or give citations. Facts that change weekly would need constant retuning.", check: "Look for 'changes often', 'up to date' or 'cite the source'. Those point to grounding with retrieval (RAG Engine, Agent Search or Google Search grounding)." },
+  { p: "A feature the product doesn't have", looks: "It names a real Google Cloud product, so it sounds supported.", wrong: "It attributes a capability the product doesn't offer, such as a prebuilt API learning your own custom classes. A design built on a missing feature can't be implemented.", check: "Confirm the product really does what the option claims. Custom labels on images need AutoML or custom training, not the prebuilt Cloud Vision label detection." },
+  { p: "Old and new names treated as different products", looks: "An option with the newest product name feels more current than one with an old name.", wrong: "Vertex AI and Gemini Enterprise Agent Platform, Cloud Composer and Managed Service for Apache Airflow, and Cloud DLP and Sensitive Data Protection are the same products. The name doesn't make an option right or wrong.", check: "Translate every product name with the rename table, then judge the design itself." },
+  { p: "A security control that misses the named threat", looks: "IAM roles, API keys or encryption all sound protective.", wrong: "Each threat word has its own control. API keys don't keep traffic off the public internet, and IAM alone doesn't stop an authorized user copying data out.", check: "Match the words: 'no public internet' to Private Service Connect, 'exfiltration' to VPC Service Controls, 'PII' to Sensitive Data Protection, 'own the keys' to customer-managed encryption keys (CMEK)." },
+  { p: "Ignores an investment the stem names", looks: "It's the most managed option, which usually wins.", wrong: "When the stem says the company has years of Spark or Kubeflow code and wants minimal changes, rewriting everything in a different managed service breaks that constraint.", check: "Look for 'existing', 'already uses' or 'minimal changes'. Managed Spark (Dataproc, Serverless for Apache Spark) or Agent Platform Pipelines for Kubeflow code then beats a rewrite." },
+  { p: "Right service, wrong ML reasoning", looks: "The product choice is exactly right, so the whole option feels right.", wrong: "The ML judgement inside it is flawed: accuracy on a rare-event problem, a random split on time-ordered data, or retraining to fix a serving bug.", check: "After picking the service, check the fundamentals: class balance, time order, leakage, and whether the metric matches the cost of each error." }
+];
+
+const drill = [
+  { s: "Analysts who know SQL need a churn classifier on customer data already stored in BigQuery, with minimal engineering.", o: "Train a logistic regression or boosted tree model with BigQuery ML's CREATE MODEL statement.", ok: true, why: "BigQuery ML trains and predicts in SQL where the data already lives, with no export or serving infrastructure." },
+  { s: "Extract supplier names, totals and line items from scanned purchase orders with the least custom work.", o: "Run Cloud Vision text detection and write regular expressions to parse the output.", ok: false, why: "Document AI processors return structured fields directly. OCR plus hand-written parsing is more custom work and breaks when layouts change." },
+  { s: "A support assistant must answer from a product catalogue that changes daily and show which page each answer came from.", o: "Run supervised fine-tuning of Gemini on the catalogue every night.", ok: false, why: "Tuning doesn't give citations and is a slow, costly way to keep facts fresh. Grounding with retrieval keeps answers current and citable." },
+  { s: "Score 40 million customers once a week and write the scores to BigQuery; nobody waits on the result.", o: "Run a batch inference job that reads from and writes to BigQuery.", ok: true, why: "Batch inference suits large, offline scoring and avoids paying for an always-on endpoint." },
+  { s: "A checkout service needs a fraud score within about 100 milliseconds for every request.", o: "Run a BigQuery ML ML.PREDICT query from the checkout service for each request.", ok: false, why: "A BigQuery query per request isn't built for consistent sub-second latency. An online endpoint serving the model meets the latency requirement." },
+  { s: "Each retrained model should reach production only if it beats the current model on held-out data, with lineage recorded.", o: "A Vertex AI Pipelines (now Agent Platform Pipelines) run with an evaluation step and a condition that gates registration and deployment.", ok: true, why: "Pipelines record artifacts and lineage, and a condition step blocks weaker models. The old product name doesn't change the answer." },
+  { s: "Online predictions must never cross the public internet; the callers run inside your VPC.", o: "Deploy the model to a private endpoint reached through Private Service Connect.", ok: true, why: "Private Service Connect exposes the endpoint on private IP addresses inside your network." },
+  { s: "Remove names, phone numbers and card numbers from free-text support tickets before using them for training.", o: "Drop the customer_name column from the table.", ok: false, why: "Personal data also appears inside the free text. Sensitive Data Protection inspects and de-identifies it wherever it occurs." },
+  { s: "A company with years of PySpark feature jobs must move them to Google Cloud quickly with minimal code changes.", o: "Run the existing jobs on Dataproc or Serverless for Apache Spark.", ok: true, why: "Managed Spark runs existing code largely unchanged, which honours the stated investment and the 'minimal changes' constraint." },
+  { s: "Fraud is 0.2% of transactions, and you must choose between candidate models.", o: "Pick the model with the highest accuracy on a random test split.", ok: false, why: "Predicting 'not fraud' every time scores 99.8% accuracy. Use precision, recall and PR AUC, and split by time if fraud patterns change." },
+  { s: "The data team runs hundreds of Airflow DAGs; training must start after the nightly load with as little new tooling as possible.", o: "Rebuild every ETL DAG as components inside an ML pipeline.", ok: false, why: "That's a large rewrite. Managed Airflow can trigger the ML pipeline after the load, keeping the existing DAGs." },
+  { s: "Stop users from tricking a customer-facing Gemini assistant into ignoring its instructions or revealing its system prompt.", o: "Screen prompts and responses with Model Armor.", ok: true, why: "Model Armor is built to detect prompt injection and jailbreak attempts on prompts and responses." }
+];
+
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const $ = id => document.getElementById(id);
 const scnRoot = $("scnRoot");
@@ -333,6 +373,29 @@ scenarios.forEach(s => { const d = document.createElement("details"); d.classNam
     "<p><span class=\"lbl l-cause\">CAUSE</span>" + esc(s.cause) + "</p>" +
     "<p><span class=\"lbl l-fix\">FIX</span>" + esc(s.fix) + "</p></div>";
   scnRoot.appendChild(d); });
+const gtRoot = $("gtRoot");
+examGotchas.forEach((g, i) => { const d = document.createElement("details"); d.className = "scn";
+  d.innerHTML = "<summary>" + (i + 1) + ". " + esc(g.p) + "</summary><div class=\"body\">" +
+    "<p><span class=\"lbl l-sym\">LOOKS RIGHT</span>" + esc(g.looks) + "</p>" +
+    "<p><span class=\"lbl l-cause\">WHY IT'S WRONG</span>" + esc(g.wrong) + "</p>" +
+    "<p><span class=\"lbl l-fix\">CHECK</span>" + esc(g.check) + "</p></div>";
+  gtRoot.appendChild(d); });
+(() => { const root = $("drillRoot"), sc = $("drillScore"), st = {};
+  const upd = () => { sc.textContent = "Drill: " + Object.values(st).filter(Boolean).length + " / " + Object.keys(st).length + " answered (of " + drill.length + ")"; };
+  const render = () => { root.innerHTML = "";
+    drill.forEach((it, i) => { const d = document.createElement("div"); d.className = "q";
+      d.innerHTML = "<p><strong>Requirement:</strong> " + esc(it.s) + "</p><p><strong>Proposed:</strong> " + esc(it.o) + "</p>" +
+        "<button type=\"button\" data-i=\"" + i + "\" data-v=\"1\">Meets every requirement</button> " +
+        "<button type=\"button\" class=\"alt\" data-i=\"" + i + "\" data-v=\"0\">It's a trap</button><div class=\"fb\" id=\"dfb" + i + "\"></div>";
+      root.appendChild(d); });
+    upd(); };
+  root.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    const i = +b.dataset.i, ok = (b.dataset.v === "1") === drill[i].ok, fb = $("dfb" + i);
+    if (!(i in st)) st[i] = ok;
+    fb.style.display = "block"; fb.style.color = ok ? "#b5e08f" : "#f5aab4";
+    fb.textContent = (ok ? "Right. " : "Not quite. ") + (drill[i].ok ? "This option meets every requirement. " : "This is a trap. ") + drill[i].why; upd(); });
+  $("drillReset").onclick = () => { for (const k in st) delete st[k]; render(); };
+  render(); })();
 const tbody = document.querySelector("#cheatTable tbody");
 function drawCheat(f) { f = (f || "").toLowerCase();
   tbody.innerHTML = cheat.filter(r => !f || r.join(" ").toLowerCase().includes(f))

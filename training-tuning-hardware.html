@@ -90,6 +90,7 @@
     <li><a href="#scenarios">Scenarios</a></li>
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
+    <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
     <li><a href="#quiz">Practice quiz (24 questions)</a></li>
   </ol>
@@ -384,7 +385,17 @@ details.smp .smp-read { margin:0 14px 12px; }
 <div class="flash" id="flashRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="traps">11. Common gotchas in one list</h2>
+<h2 id="examtraps">11. Exam gotchas: how wrong options are built</h2>
+<p>Scenario questions usually have one option that meets every requirement and three that look as if they do. Each pattern below shows why a wrong option looks right, why it's wrong, and what to check in the question before you choose.</p>
+<div id="gtRoot"></div>
+<h3>Spot the trap drill</h3>
+<p>Each card gives a requirement and a proposed option. Decide whether the option meets <em>every</em> requirement, or whether it's a trap. About half are valid.</p>
+<div id="drillScore" class="qscore">Drill: 0 / 0</div>
+<div class="quiz" id="drillRoot"></div>
+<button id="drillReset" class="alt" type="button">Reset drill</button>
+
+<!-- ============================================================ -->
+<h2 id="traps">12. Common gotchas in one list</h2>
 <div class="key"><ol>
 <li><strong>The job runs as a service account</strong>, not as you: grant it the roles.</li>
 <li><strong>Save models to AIP_MODEL_DIR</strong> so the platform can find them.</li>
@@ -403,7 +414,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (24 questions)</h2>
+<h2 id="quiz">13. Practice quiz (24 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -562,6 +573,33 @@ const cards = [
   ["Prebuilt JAX TPU container?", "None: custom container"]
 ];
 
+const examGotchas = [
+  { p: "Your identity instead of the job's", looks: "You can query the table yourself, so granting your own account more access seems like the fix for a 403 error.", wrong: "A custom training job runs as a service account, not as you. Changing your roles leaves the job's identity exactly as it was.", check: "Read the principal named in the error. Grant that service account (ideally a dedicated, least-privilege one passed to the job) the roles it needs." },
+  { p: "More hardware for an input bottleneck", looks: "Adding GPUs or a bigger machine sounds like the direct way to train faster.", wrong: "If accelerators sit at low utilization, they're waiting on data loading. More of them wait too, and the bill grows.", check: "Look for low GPU utilization, many small files or slow reads. Fix the input pipeline first: sharded files, parallel reads, prefetching and caching." },
+  { p: "Swapped parallelism strategies", looks: "MirroredStrategy, PyTorch DDP, FSDP and model parallelism are all real ways to use many devices.", wrong: "Data parallelism copies the whole model to every device, so it can't help a model that doesn't fit on one. Model parallelism adds complexity for a model that already fits.", check: "Apply 'Fits? Data. Doesn't fit? Model.' Estimate memory first: full training with Adam needs roughly 16 bytes per parameter." },
+  { p: "The faster accelerator that can't run the code", looks: "TPUs offer high throughput per dollar for matrix-heavy training.", wrong: "TPUs run XLA-compiled operations. Custom CUDA kernels, heavy float64 math, highly dynamic shapes or an unsupported framework on a given generation make the option impossible as described.", check: "Look for 'custom CUDA op', 'float64', 'dynamic shapes' or the framework and TPU generation. If any appear, prefer GPUs or confirm framework support first." },
+  { p: "TPU settings borrowed from another generation", looks: "acceleratorType and acceleratorCount are how GPU pools and older TPUs are sized, so they look familiar.", wrong: "Newer TPU generations are described with a machine type plus a topology, and the topology already decides how many hosts run. Mixing the two styles, or setting replicaCount to the host count, gives a configuration the docs don't describe.", check: "Match the configuration style to the generation in the stem, and check the current 'Training with TPU VMs' documentation rather than assuming fields carry over." },
+  { p: "Cheap capacity without the safeguard", looks: "Spot VMs cut compute cost sharply, which matches a cost requirement.", wrong: "Without checkpoints, each preemption restarts training from zero, so the job may never finish or end up costing more.", check: "Spot VMs are right only with regular checkpoints to Cloud Storage and resume logic. For a deadline that can't slip, look for reservations or Dynamic Workload Scheduler." },
+  { p: "The heavier packaging or product", looks: "A custom container, custom training job or full fine-tuning gives full control.", wrong: "It adds a Dockerfile to maintain, code to write or memory to provision when a prebuilt container, AutoML, BigQuery ML, prompting or LoRA meets every requirement.", check: "If the framework is supported, use a prebuilt container. If the stem says 'least effort', move down to the lightest product that meets every constraint." },
+  { p: "Tuning knobs read backwards", looks: "Running more trials in parallel sounds like it should find a better result.", wrong: "Parallel trials can't learn from each other, so Bayesian optimization becomes less adaptive. A linear scale for the learning rate wastes most trials on large values.", check: "Raise parallel_trial_count only when wall-clock time matters most. Use a log scale for ranges that span orders of magnitude." },
+  { p: "Scaling out without adjusting", looks: "Doubling devices with data parallelism should just make training faster.", wrong: "The global batch size doubles too (per-device batch times devices), and an unchanged learning rate schedule can hurt accuracy.", check: "When accuracy drops after scaling, look for a fix that adjusts the learning rate with warmup or keeps the global batch constant." },
+  { p: "Accuracy first in a regulated stem", looks: "The largest, most accurate deep network sounds like the best model.", wrong: "When regulators or customers need each decision explained, an unexplained model fails a stated requirement however accurate it is.", check: "Words like 'credit', 'regulator', 'adverse action' or 'explain to the customer' require an interpretable model or per-prediction attributions with Explainable AI." }
+];
+
+const drill = [
+  { s: "A custom training job fails at once with a 403 error reading a BigQuery table that you can query yourself.", o: "Grant BigQuery Data Viewer and BigQuery Job User to the service account the job runs as.", ok: true, why: "The job reads data as its service account, so that identity needs read access and permission to run query jobs." },
+  { s: "An 8-GPU job reading millions of small image files shows about 30% GPU utilization.", o: "Move to a 16-GPU machine.", ok: false, why: "The GPUs are starved by input. Shard the files, read in parallel and prefetch before adding hardware." },
+  { s: "A model must be fully fine-tuned, and one copy plus its optimizer state is far larger than a single GPU's memory.", o: "Use MirroredStrategy to replicate the model on each of 8 GPUs.", ok: false, why: "MirroredStrategy puts a full copy on every GPU, so it still doesn't fit. Use FSDP or model parallelism." },
+  { s: "A model that fits comfortably on one GPU needs to train faster on a machine with 4 GPUs.", o: "Use data parallelism, such as MirroredStrategy or PyTorch DDP.", ok: true, why: "When one copy fits, data parallelism splits each batch across devices and averages gradients." },
+  { s: "A research model depends on a hand-written CUDA kernel, and the team wants the cheapest fast hardware that runs it unchanged.", o: "Move training to Cloud TPU for better price-performance.", ok: false, why: "TPUs run XLA-compiled operations, not custom CUDA kernels. GPUs run the code unchanged." },
+  { s: "Cut compute cost for a two-day training run that can tolerate interruptions.", o: "Use Spot VMs, checkpoint to Cloud Storage every 30 minutes, and resume from the latest checkpoint.", ok: true, why: "Spot pricing cuts cost, and checkpoints mean a preemption loses minutes, not days." },
+  { s: "Search learning rates between 0.00001 and 0.1 in a hyperparameter tuning job.", o: "Use a log scale for the learning-rate parameter.", ok: true, why: "A log scale spreads trials evenly across orders of magnitude." },
+  { s: "Run PyTorch training code that uses only standard pip libraries, with the least maintenance.", o: "Build a custom container from a base OS image and push it to Artifact Registry.", ok: false, why: "PyTorch is supported, so a prebuilt training container with your Python package avoids a Dockerfile to maintain." },
+  { s: "Get the best possible tuning result within 40 trials; wall-clock time isn't a concern.", o: "Run all 40 trials in parallel.", ok: false, why: "Fully parallel trials can't learn from each other. Lower parallelism lets Bayesian optimization use earlier results." },
+  { s: "Fine-tune an open 13-billion-parameter model on a single 80 GB GPU.", o: "Use QLoRA adapters on a 4-bit quantized base model.", ok: true, why: "The quantized base needs only a few gigabytes, and only the small adapters are trained, so it fits where full fine-tuning (about 200 GB) can't." },
+  { s: "A lender must explain each automated credit decision to applicants.", o: "Choose the most accurate deep network and skip feature attributions to keep latency low.", ok: false, why: "Explanations are a stated requirement. Use an interpretable model or enable per-prediction attributions." },
+  { s: "Training needs a Rust component and system libraries that no prebuilt image includes.", o: "Build a custom container and push it to Artifact Registry.", ok: true, why: "Custom containers give full control of the environment when prebuilt images can't cover it." }
+];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const $ = id => document.getElementById(id);
@@ -572,6 +610,29 @@ scenarios.forEach(s => { const d = document.createElement("details"); d.classNam
     "<p><span class=\"lbl l-cause\">CAUSE</span>" + esc(s.cause) + "</p>" +
     "<p><span class=\"lbl l-fix\">FIX</span>" + esc(s.fix) + "</p></div>";
   scnRoot.appendChild(d); });
+const gtRoot = $("gtRoot");
+examGotchas.forEach((g, i) => { const d = document.createElement("details"); d.className = "scn";
+  d.innerHTML = "<summary>" + (i + 1) + ". " + esc(g.p) + "</summary><div class=\"body\">" +
+    "<p><span class=\"lbl l-sym\">LOOKS RIGHT</span>" + esc(g.looks) + "</p>" +
+    "<p><span class=\"lbl l-cause\">WHY IT'S WRONG</span>" + esc(g.wrong) + "</p>" +
+    "<p><span class=\"lbl l-fix\">CHECK</span>" + esc(g.check) + "</p></div>";
+  gtRoot.appendChild(d); });
+(() => { const root = $("drillRoot"), sc = $("drillScore"), st = {};
+  const upd = () => { sc.textContent = "Drill: " + Object.values(st).filter(Boolean).length + " / " + Object.keys(st).length + " answered (of " + drill.length + ")"; };
+  const render = () => { root.innerHTML = "";
+    drill.forEach((it, i) => { const d = document.createElement("div"); d.className = "q";
+      d.innerHTML = "<p><strong>Requirement:</strong> " + esc(it.s) + "</p><p><strong>Proposed:</strong> " + esc(it.o) + "</p>" +
+        "<button type=\"button\" data-i=\"" + i + "\" data-v=\"1\">Meets every requirement</button> " +
+        "<button type=\"button\" class=\"alt\" data-i=\"" + i + "\" data-v=\"0\">It's a trap</button><div class=\"fb\" id=\"dfb" + i + "\"></div>";
+      root.appendChild(d); });
+    upd(); };
+  root.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    const i = +b.dataset.i, ok = (b.dataset.v === "1") === drill[i].ok, fb = $("dfb" + i);
+    if (!(i in st)) st[i] = ok;
+    fb.style.display = "block"; fb.style.color = ok ? "#b5e08f" : "#f5aab4";
+    fb.textContent = (ok ? "Right. " : "Not quite. ") + (drill[i].ok ? "This option meets every requirement. " : "This is a trap. ") + drill[i].why; upd(); });
+  $("drillReset").onclick = () => { for (const k in st) delete st[k]; render(); };
+  render(); })();
 const tbody = document.querySelector("#cheatTable tbody");
 function drawCheat(f) { f = (f || "").toLowerCase();
   tbody.innerHTML = cheat.filter(r => !f || r.join(" ").toLowerCase().includes(f))

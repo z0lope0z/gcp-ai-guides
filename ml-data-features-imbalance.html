@@ -96,6 +96,7 @@
     <li><a href="#scenarios">Scenarios</a></li>
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
+    <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
     <li><a href="#quiz">Practice quiz (22 questions)</a></li>
   </ol>
@@ -303,7 +304,17 @@
 <div class="flash" id="flashRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="traps">17. Common gotchas in one list</h2>
+<h2 id="examtraps">17. Exam gotchas: how wrong options are built</h2>
+<p>Scenario questions usually have one option that meets every requirement and three that look as if they do. Each pattern below shows why a wrong option looks right, why it's wrong, and what to check in the question before you choose.</p>
+<div id="gtRoot"></div>
+<h3>Spot the trap drill</h3>
+<p>Each card gives a requirement and a proposed option. Decide whether the option meets <em>every</em> requirement, or whether it's a trap. About half are valid.</p>
+<div id="drillScore" class="qscore">Drill: 0 / 0</div>
+<div class="quiz" id="drillRoot"></div>
+<button id="drillReset" class="alt" type="button">Reset drill</button>
+
+<!-- ============================================================ -->
+<h2 id="traps">18. Common gotchas in one list</h2>
 <div class="key"><ol>
 <li><strong>Ask of every feature: is it known at prediction time?</strong> If not, it leaks.</li>
 <li><strong>Random splits leak the future</strong> for time-dependent data; split by time.</li>
@@ -322,7 +333,7 @@
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">18. Practice quiz (22 questions)</h2>
+<h2 id="quiz">19. Practice quiz (22 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -485,6 +496,35 @@ const questions = [
 ];
 
 const samples = [];
+
+const examGotchas = [
+  { p: "Leakage dressed as a strong feature", looks: "The feature has the highest importance and lifts validation AUC dramatically, which reads like a breakthrough.", wrong: "It's recorded after, or because of, the outcome (a refund flag, a cancellation request date, an account-closed date), so it won't exist at prediction time.", check: "For every feature the option adds, ask whether its value is known at the moment the prediction is made." },
+  { p: "A rigorous-sounding split for the wrong data shape", looks: "Stratified or random splits are standard and keep class ratios tidy.", wrong: "When rows are ordered in time, or one user, patient or device has many rows, a random split lets the model see the future or memorize the entity.", check: "Look for timestamps, forecasting language or repeated entities in the stem. Those need a time-based or group-based split." },
+  { p: "Right imbalance fix, applied to the wrong split", looks: "Oversampling and SMOTE (synthetic minority oversampling) are real techniques for rare classes.", wrong: "Applied before splitting, or to the test set, copies or synthetic neighbours of the same rows land in evaluation and the reported precision won't appear in production.", check: "Confirm that resampling touches only the training set and that validation and test keep the real class ratio." },
+  { p: "Fixes the imbalance, breaks the probabilities", looks: "Class weights and plain downsampling make the model notice the rare class.", wrong: "Both push predicted probabilities upward for the rare class. If the stem uses scores as probabilities (expected cost, risk shown to people), the option silently gives wrong numbers.", check: "If probabilities are consumed directly, prefer downsample-and-upweight or add a recalibration step." },
+  { p: "A transform the model family doesn't need", looks: "Scaling and log transforms are good hygiene, so 'standardize everything' sounds safe.", wrong: "Tree-based models split on thresholds, so scaling changes nothing. The option spends effort without fixing the stated problem, while the real issue (leakage, imbalance) goes untouched.", check: "Note the model family first: linear models, neural networks and k-means need scaling; boosted trees and random forests don't." },
+  { p: "An encoding that ignores cardinality or unseen values", looks: "One-hot encoding is the textbook way to handle categories.", wrong: "With millions of values, or new values every day, one-hot vocabularies explode and fail on unseen values. Ordinal codes for unordered categories invent an order a linear model will misuse.", check: "Check how many distinct values there are, whether new ones appear, and whether they have a real order. Few: one-hot. Many or growing: hashing or embeddings. Ordered: ordinal." },
+  { p: "Statistics computed on all the data", looks: "Computing means, vocabularies or target encodings on the full dataset uses more data, so it sounds more accurate.", wrong: "Test rows then influence training-time transforms, and target encoding that includes a row's own label leaks the answer.", check: "Fit scalers, imputers, vocabularies and target encodings on training data only (out-of-fold for target encoding), then reuse them unchanged." },
+  { p: "Two code paths for preprocessing", looks: "Re-implementing the feature logic in the serving application seems flexible and fast.", wrong: "Separate implementations drift apart and cause training-serving skew, even when the model itself is unchanged.", check: "Prefer options that store preprocessing with the model: BigQuery ML TRANSFORM, TensorFlow Transform or in-model preprocessing layers." },
+  { p: "A window that peeks ahead", looks: "Rolling averages and lag features are strong, standard time features.", wrong: "A window centred on the event, or computed over the whole table, includes days after the prediction time.", check: "Confirm the window ends before each prediction time, or that a point-in-time lookup builds the training set." },
+  { p: "Dropping data that carries the signal", looks: "Dropping rows or columns with missing values is the quickest clean-up.", wrong: "When the stem hints that missingness itself correlates with the label, dropping removes exactly the signal the model needs, and may bias the training set.", check: "If missing values look informative, impute and add a 'was missing' indicator, or use a model that handles missing values natively." }
+];
+
+const drill = [
+  { s: "Predict whether a subscriber cancels in the next 30 days, scored on the first day of each month.", o: "Add a 'cancellation_confirmation_sent' flag as a feature.", ok: false, why: "The confirmation exists only after the customer has cancelled, so it leaks the label and won't be available when scoring." },
+  { s: "Forecast weekly sales for each store from three years of history.", o: "Train on the first 30 months and validate on the last 6.", ok: true, why: "A time-based split trains on the past and tests on the future, as production will." },
+  { s: "Positives are 0.05% of 50 million rows, and the scores feed an expected-cost calculation.", o: "Keep 5% of the negatives for training and give each kept negative a weight of 20.", ok: true, why: "Downsampling speeds training, and upweighting by the inverse of the kept fraction keeps probabilities calibrated." },
+  { s: "A skin-lesion classifier has several photos per patient and must work on patients it has never seen.", o: "Use a stratified random split by image so each split has the same class ratio.", ok: false, why: "Photos of one patient would appear in both training and test. Split by patient (group-based) so evaluation reflects new patients." },
+  { s: "Loan defaults are rare, and you want more minority examples to train on.", o: "Apply SMOTE to the full dataset, then split it into training and test sets.", ok: false, why: "Synthetic points built from test rows leak into training and inflate test scores. Split first, then apply SMOTE to training data only." },
+  { s: "A BigQuery ML boosted tree model uses a heavily skewed 'account_balance' feature.", o: "Leave the feature unscaled.", ok: true, why: "Trees split on thresholds, so scaling or log transforms don't change what they learn." },
+  { s: "The same imputation values and scaling used in training must be applied when a BigQuery ML model makes predictions.", o: "Put ML.IMPUTER and ML.STANDARD_SCALER inside the model's TRANSFORM clause.", ok: true, why: "TRANSFORM stores the preprocessing and its training statistics with the model and applies them automatically at prediction time." },
+  { s: "A merchant ID feature has millions of values and new merchants join daily; the model is linear.", o: "One-hot encode merchant ID using the training vocabulary.", ok: false, why: "The vocabulary is huge and can't represent new merchants. Feature hashing or embeddings bound the size and handle unseen values." },
+  { s: "Build a 'purchases in the last 7 days' feature for a model scored every morning.", o: "Count purchases in the 7 days ending at midnight before each scoring time.", ok: true, why: "The window ends before the prediction time, so it uses only data that exists when the model runs." },
+  { s: "A linear model must learn that weekend evenings behave differently from weekday evenings.", o: "Standardize the day-of-week and hour-of-day columns.", ok: false, why: "Scaling doesn't create interactions. A feature cross of day type and hour (or a tree or neural model) captures the combined effect." },
+  { s: "A 'last_login_date' column is empty for many customers, and empty values correlate with churn.", o: "Drop every row where last_login_date is null.", ok: false, why: "That removes many likely churners and the signal in missingness. Impute and add a 'login_missing' indicator instead." },
+  { s: "Build a training set from Feature Store features without using any value recorded after each label's timestamp.", o: "Use a point-in-time lookup keyed on each label's timestamp.", ok: true, why: "Point-in-time lookups return each feature as it was at the label time, which prevents temporal leakage." }
+];
+
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const $ = id => document.getElementById(id);
 const scnRoot = $("scnRoot");
@@ -494,6 +534,29 @@ scenarios.forEach(s => { const d = document.createElement("details"); d.classNam
     "<p><span class=\"lbl l-cause\">CAUSE</span>" + esc(s.cause) + "</p>" +
     "<p><span class=\"lbl l-fix\">FIX</span>" + esc(s.fix) + "</p></div>";
   scnRoot.appendChild(d); });
+const gtRoot = $("gtRoot");
+examGotchas.forEach((g, i) => { const d = document.createElement("details"); d.className = "scn";
+  d.innerHTML = "<summary>" + (i + 1) + ". " + esc(g.p) + "</summary><div class=\"body\">" +
+    "<p><span class=\"lbl l-sym\">LOOKS RIGHT</span>" + esc(g.looks) + "</p>" +
+    "<p><span class=\"lbl l-cause\">WHY IT'S WRONG</span>" + esc(g.wrong) + "</p>" +
+    "<p><span class=\"lbl l-fix\">CHECK</span>" + esc(g.check) + "</p></div>";
+  gtRoot.appendChild(d); });
+(() => { const root = $("drillRoot"), sc = $("drillScore"), st = {};
+  const upd = () => { sc.textContent = "Drill: " + Object.values(st).filter(Boolean).length + " / " + Object.keys(st).length + " answered (of " + drill.length + ")"; };
+  const render = () => { root.innerHTML = "";
+    drill.forEach((it, i) => { const d = document.createElement("div"); d.className = "q";
+      d.innerHTML = "<p><strong>Requirement:</strong> " + esc(it.s) + "</p><p><strong>Proposed:</strong> " + esc(it.o) + "</p>" +
+        "<button type=\"button\" data-i=\"" + i + "\" data-v=\"1\">Meets every requirement</button> " +
+        "<button type=\"button\" class=\"alt\" data-i=\"" + i + "\" data-v=\"0\">It's a trap</button><div class=\"fb\" id=\"dfb" + i + "\"></div>";
+      root.appendChild(d); });
+    upd(); };
+  root.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    const i = +b.dataset.i, ok = (b.dataset.v === "1") === drill[i].ok, fb = $("dfb" + i);
+    if (!(i in st)) st[i] = ok;
+    fb.style.display = "block"; fb.style.color = ok ? "#b5e08f" : "#f5aab4";
+    fb.textContent = (ok ? "Right. " : "Not quite. ") + (drill[i].ok ? "This option meets every requirement. " : "This is a trap. ") + drill[i].why; upd(); });
+  $("drillReset").onclick = () => { for (const k in st) delete st[k]; render(); };
+  render(); })();
 const tbody = document.querySelector("#cheatTable tbody");
 function drawCheat(f) { f = (f || "").toLowerCase();
   tbody.innerHTML = cheat.filter(r => !f || r.join(" ").toLowerCase().includes(f))
