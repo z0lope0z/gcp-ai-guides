@@ -40,7 +40,7 @@
   .outbox { background:#17161f; border-radius:8px; padding:14px; min-height:60px; }
   .tool { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
   @media (max-width:720px) { .tool { grid-template-columns:1fr; } }
-  .tool select, .tool input, #search { width:100%; padding:8px 10px; border-radius:6px; border:1px solid #3e3c58; background:var(--panel2); color:var(--text); font-size:1em; }
+  .tool select, .tool input, .tool textarea, #search { width:100%; padding:8px 10px; border-radius:6px; border:1px solid #3e3c58; background:var(--panel2); color:var(--text); font-size:1em; }
   .mono { font-family:ui-monospace,Menlo,monospace; white-space:pre-wrap; }
   .flash { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px; }
   .fc { background:var(--panel); border:1px solid #3e3c58; border-radius:10px; padding:16px; min-height:110px; cursor:pointer; display:flex; align-items:center; justify-content:center; text-align:center; }
@@ -98,7 +98,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (24 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (30 questions)</a></li>
   </ol>
 </nav>
 
@@ -162,6 +162,47 @@
   <tr><td><code>seed</code></td><td>More reproducible sampling</td><td>Testing</td></tr>
 </table>
 <div class="warn">Temperature 0 reduces variation but doesn't guarantee identical outputs. For reliability, combine low temperature with structured output and evaluation.</div>
+
+<h3>How the sampling settings work together</h3>
+<p>At each step the model gives every token in its vocabulary a probability. The settings decide which tokens are allowed and how strongly the top ones are favoured. On Agent Platform the order is: <strong>top-K first, then top-P, then temperature</strong> picks among what's left.</p>
+<table>
+  <tr><th>Setting</th><th>What it does</th><th>Lower value</th><th>Higher value</th><th>Edge case</th></tr>
+  <tr><td><strong>Top-K</strong></td><td>Keeps only the K most probable tokens</td><td>Fewer candidates, less random</td><td>More candidates, more random</td><td>Top-K 1 = always the single most probable token (greedy decoding)</td></tr>
+  <tr><td><strong>Top-P</strong> (nucleus)</td><td>Keeps tokens from most to least probable until their probabilities add up to P</td><td>Smaller set, less random</td><td>Bigger set, more random</td><td>The set size adapts: few tokens when the model is confident, many when it isn't</td></tr>
+  <tr><td><strong>Temperature</strong></td><td>Reshapes the probabilities of the remaining candidates before one is drawn</td><td>Sharper: the top token wins more often</td><td>Flatter: unlikely tokens get picked more</td><td>0 = always the highest-probability token</td></tr>
+  <tr><td><strong>Max output tokens</strong></td><td>Hard cap on response length (a token is about 4 characters, so 100 tokens is roughly 60 to 80 words)</td><td>Shorter, cheaper, may be cut off</td><td>Allows longer answers; doesn't make them longer</td><td>Hitting the cap ends the response mid-thought with finish reason <code>MAX_TOKENS</code></td></tr>
+</table>
+<div class="mn"><strong>Worked top-P example.</strong> Tokens A, B and C have probabilities 0.3, 0.2 and 0.1, and top-P is 0.5. Walk down the list adding probabilities: A gives 0.3, A + B gives 0.5, which reaches P, so stop. Only A and B are candidates; C is excluded. Temperature then decides between A and B.</div>
+<div class="analogy"><strong>Analogy.</strong> Top-K is "only the top K applicants get an interview". Top-P is "interview applicants until you've covered P of the total talent". Temperature is how strongly the panel favours the best interviewee: at 0 the best always wins, and when it's high the panel picks almost at random.</div>
+
+<h3>Which knob to turn</h3>
+<table>
+  <tr><th>Symptom or goal</th><th>Adjust</th></tr>
+  <tr><td>Response cut off mid-sentence; finish reason <code>MAX_TOKENS</code></td><td>Raise max output tokens, or ask for a shorter answer</td></tr>
+  <tr><td>Answers too long and costly</td><td>Lower max output tokens <em>and</em> ask for concision in the prompt. The cap only truncates; it doesn't make the model plan a shorter answer.</td></tr>
+  <tr><td>Response too generic, too short, or a fallback response ("I can't help with that")</td><td>Try raising the temperature (Google's documented first step)</td></tr>
+  <tr><td>Repetitive, bland creative output; every sample looks the same</td><td>Raise temperature, top-P or top-K</td></tr>
+  <tr><td>Rambling, off-topic or invented content</td><td>Lower temperature, top-P or top-K, and ground the answer in retrieved sources</td></tr>
+  <tr><td>Extraction, classification, factual Q&amp;A needing consistency</td><td>Low temperature (0 to 0.3), structured output, an explicit max output tokens</td></tr>
+  <tr><td>Brainstorming, marketing copy, story ideas</td><td>Higher temperature (0.7 to 1+), default or higher top-P</td></tr>
+  <tr><td>Several varied drafts to pick from</td><td><code>candidate_count</code> above 1 with a non-zero temperature (at temperature 0 the candidates tend to be identical)</td></tr>
+</table>
+<div class="warn"><strong>Exam traps.</strong> (1) Raising max output tokens doesn't make answers longer or more detailed; it only removes truncation. (2) Lower values of top-K, top-P and temperature all mean <em>less</em> randomness. Don't flip the direction for top-K. (3) Changing several sampling knobs at once makes it hard to see what helped: change one, usually temperature, and evaluate. (4) No sampling setting fixes factual errors from missing knowledge; that's grounding or retrieval.</div>
+
+<div class="card">
+  <h3 style="margin-top:0">Sampling calculator</h3>
+  <p class="dim">Enter candidate tokens and their probabilities (one per line, <code>token probability</code>). They don't need to add up to 1.</p>
+  <div class="tool">
+    <label>Tokens and probabilities<br><textarea id="sT" rows="5">A 0.3
+B 0.2
+C 0.1
+D 0.05</textarea></label>
+    <label>Top-K<br><input id="sK" type="number" min="1" value="3"></label>
+    <label>Top-P<br><input id="sP" type="number" min="0" max="1" step="0.05" value="0.5"></label>
+    <label>Temperature<br><input id="sTemp" type="number" min="0" max="2" step="0.1" value="1"></label>
+  </div>
+  <div class="outbox mono" id="sOut"></div>
+</div>
 
 <!-- ============================================================ -->
 <h2 id="prompting">4. Prompt and context engineering</h2>
@@ -428,7 +469,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">19. Practice quiz (24 questions)</h2>
+<h2 id="quiz">19. Practice quiz (30 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -499,7 +540,13 @@ const questions = [
   { q: "An agent needs to run data-analysis code it generates, without risking the host. What should it use?", opts: ["exec() on the application server", "A Cloud Function with owner permissions", "The Agent Runtime Code Execution sandbox", "BigQuery ML"], a: 2, why: "A sandbox isolates untrusted generated code." },
   { q: "An assistant should answer questions about this week's public news with sources. Which feature fits?", opts: ["Supervised fine-tuning", "Grounding with Google Search", "Context caching", "Batch inference"], a: 1, why: "Search grounding provides current public facts with citations." },
   { q: "To benefit from implicit context caching on repeated requests, how should prompts be structured?", opts: ["Put the large shared content first and the variable question last", "Put the question first and the shared content last", "Randomize the order", "Split the shared content across requests"], a: 0, why: "Caching reuses a shared prefix." },
-  { q: "Which is the best reason to split one agent into multiple specialized agents?", opts: ["Multi-agent systems are always more accurate", "To reduce token usage in every case", "Because ADK requires it", "Roles need clearly different tools, instructions or permissions"], a: 3, why: "Start with one agent; split when responsibilities genuinely differ." }
+  { q: "Which is the best reason to split one agent into multiple specialized agents?", opts: ["Multi-agent systems are always more accurate", "To reduce token usage in every case", "Because ADK requires it", "Roles need clearly different tools, instructions or permissions"], a: 3, why: "Start with one agent; split when responsibilities genuinely differ." },
+  { q: "Tokens A, B and C have probabilities 0.4, 0.3 and 0.2, and top-P is 0.6. Which tokens can be chosen?", opts: ["Only A", "A, B and C", "A and B", "B and C"], a: 2, why: "Add from the most probable: A is 0.4, A + B is 0.7, which reaches 0.6, so C is excluded." },
+  { q: "Which top-K value makes the model always choose the single most probable token?", opts: ["1", "0", "40", "Equal to the vocabulary size"], a: 0, why: "Top-K 1 leaves one candidate, which is greedy decoding." },
+  { q: "A Gemini app keeps returning short, generic answers and occasionally a fallback response. Following Google's guidance, what should you try first?", opts: ["Lower the temperature to 0", "Increase the temperature", "Lower top-K to 1", "Reduce max output tokens"], a: 1, why: "Higher temperature widens token choice and is the documented first step for generic, short or fallback responses." },
+  { q: "Summaries end mid-sentence and the finish reason is MAX_TOKENS. What's the cause?", opts: ["Temperature is too high", "Top-P is too low", "A safety filter blocked the output", "The max output tokens limit was reached"], a: 3, why: "MAX_TOKENS means the response hit the output-length cap." },
+  { q: "In what order does Agent Platform apply the sampling settings?", opts: ["Temperature, then top-P, then top-K", "Top-K, then top-P, then temperature sampling among the remaining tokens", "Top-P, then top-K, then temperature", "Only one of them applies at a time"], a: 1, why: "Top-K filters first, top-P filters what's left, and temperature controls the final pick." },
+  { q: "A team raises max output tokens from 256 to 2048 hoping for more detailed answers. What happens?", opts: ["Answers become about eight times longer", "Answers become more creative", "Answers stop being truncated but are not necessarily longer; ask for detail in the prompt", "Latency drops"], a: 2, why: "The limit is a cap, not a target." }
 ];
 
 const scenarios = [
@@ -559,7 +606,12 @@ const cheat = [
   ["Workflow agents", "Sequential, parallel and loop agents in ADK"],
   ["finishReason SAFETY / MAX_TOKENS / RECITATION", "Blocked, truncated, too close to training data"],
   ["Implicit vs explicit caching", "Automatic prefix discount vs a managed cache with TTL"],
-  ["Global endpoint", "Higher availability routing when residency allows"]
+  ["Global endpoint", "Higher availability routing when residency allows"],
+  ["Top-K", "Keep the K most probable tokens; 1 = greedy; lower = less random"],
+  ["Top-P (nucleus)", "Keep most-probable tokens until probabilities sum to P; lower = less random"],
+  ["Max output tokens", "Length cap (~4 characters per token); truncation gives finish reason MAX_TOKENS"],
+  ["Sampling order", "Top-K, then top-P, then temperature picks among survivors"],
+  ["Generic, short or fallback responses", "Try increasing the temperature"]
 ];
 
 const cards = [
@@ -583,7 +635,12 @@ const cards = [
   ["finishReason MAX_TOKENS", "Output truncated"],
   ["Low temperature means…", "Less variation, not a guarantee"],
   ["Few big docs, one-off analysis", "Long context"],
-  ["Large changing corpus", "RAG"]
+  ["Large changing corpus", "RAG"],
+  ["Top-K of 1 means…", "Always the most probable token (greedy)"],
+  ["A 0.3, B 0.2, C 0.1, top-P 0.5: candidates?", "A and B (cumulative 0.5 reached)"],
+  ["Lower top-K / top-P / temperature means…", "Less random output"],
+  ["Response too generic or a fallback: first knob?", "Increase temperature"],
+  ["Does raising max output tokens lengthen answers?", "No; it only lifts the cap"]
 ];
 
 const examGotchas = [
@@ -611,7 +668,9 @@ const drill = [
   { s: "One assistant answers billing questions with two read-only tools that share the same permissions.", o: "Split it into a planner agent, a billing agent and a reviewer agent.", ok: false, why: "Nothing differs in tools or permissions, so a single agent with tools is simpler, cheaper and faster." },
   { s: "A shopping agent should recall a user's shoe size in a conversation next month.", o: "Store the preference in Memory Bank on Agent Runtime.", ok: true, why: "Memory Bank keeps durable user facts across sessions; Sessions only cover the current conversation." },
   { s: "Production behaviour must not change unless the team has re-run its evaluations.", o: "Call an auto-updating model alias so the app always uses the newest version.", ok: false, why: "An alias can move to a new model without warning. Pin a specific version and evaluate before upgrading." },
-  { s: "Production traffic is steady and predictable, and occasional 429 errors at peak are unacceptable.", o: "Retry with exponential backoff and purchase Provisioned Throughput for the baseline load.", ok: true, why: "Backoff handles transient quota pressure, and reserved capacity guarantees throughput for predictable traffic." }
+  { s: "Production traffic is steady and predictable, and occasional 429 errors at peak are unacceptable.", o: "Retry with exponential backoff and purchase Provisioned Throughput for the baseline load.", ok: true, why: "Backoff handles transient quota pressure, and reserved capacity guarantees throughput for predictable traffic." },
+  { s: "An invoice-extraction call must return the same field values on every run.", o: "Raise the temperature to 1 and top-P to 1 so the model considers more options.", ok: false, why: "More randomness makes extraction less consistent. Use a low temperature with a response schema." },
+  { s: "A slogan generator returns nearly the same safe line every time.", o: "Increase the temperature (and optionally top-P), then compare a batch of outputs.", ok: true, why: "Higher temperature lets less probable tokens through, giving more varied outputs." }
 ];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -702,6 +761,25 @@ function tok() {
   $("tOut").innerHTML = out.join("");
 }
 wire([[["tR", "tI", "tO", "tPI", "tPO", "tC", "tCD", "tB"], tok]]);
+function sampling() {
+  const rows = $("sT").value.split("\n").map(l => l.trim().split(/\s+/)).filter(p => p.length >= 2 && isFinite(parseFloat(p[1])) && parseFloat(p[1]) > 0)
+    .map(p => ({ t: p[0], p: parseFloat(p[1]) })).sort((a, b) => b.p - a.p);
+  if (!rows.length) { $("sOut").textContent = "Enter at least one line like: A 0.3"; return; }
+  const k = Math.max(1, Math.floor(num("sK", 1))), P = Math.min(1, num("sP", 1)), T = num("sTemp", 1);
+  const afterK = rows.slice(0, k);
+  const afterP = []; let cum = 0;
+  for (const r of afterK) { afterP.push(r); cum += r.p; if (cum >= P - 1e-9) break; }
+  let w;
+  if (T === 0) w = afterP.map((r, i) => i === 0 ? 1 : 0);
+  else { const raw = afterP.map(r => Math.pow(r.p, 1 / T)); const s = raw.reduce((a, b) => a + b, 0); w = raw.map(x => x / s); }
+  const L = ["Token  prob   after top-K  after top-P  chance of being picked"];
+  rows.forEach(r => { const ik = afterK.includes(r), ip = afterP.indexOf(r);
+    L.push(r.t.padEnd(6) + " " + r.p.toFixed(2).padEnd(6) + " " + (ik ? "kept" : "cut").padEnd(12) + " " + (ip >= 0 ? "kept" : ik ? "cut" : "-").padEnd(12) + " " + (ip >= 0 ? (100 * w[ip]).toFixed(1) + "%" : "0%")); });
+  L.push("", "Top-K " + k + " keeps " + afterK.length + "; top-P " + P + " keeps " + afterP.length + " (cumulative " + cum.toFixed(2) + ").");
+  L.push(T === 0 ? "Temperature 0: the most probable remaining token is always chosen." : T < 1 ? "Temperature below 1 sharpens the odds toward the top token." : T > 1 ? "Temperature above 1 flattens the odds; unlikely tokens get picked more." : "Temperature 1 keeps the remaining probabilities in proportion.");
+  $("sOut").textContent = L.join("\n");
+}
+wire([[["sT", "sK", "sP", "sTemp"], sampling]]);
 </script>
 </body>
 </html>
