@@ -75,7 +75,7 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Fundamentals · 2.3, 3.2</span></div>
 <h1>ML fundamentals 2: bias-variance, regularization and evaluation metrics</h1>
-<p class="subtitle">The model half of ML fundamentals: underfitting vs overfitting, learning curves, regularization and ensembles, training-loop problems, validation strategies, and evaluation metrics in depth, including why PR AUC beats ROC AUC on imbalanced data, threshold selection, calibration, and regression and ranking metrics. Two calculators make the numbers concrete.</p>
+<p class="subtitle">The model half of ML fundamentals: underfitting vs overfitting, learning curves, regularization and ensembles, training-loop problems, validation strategies, and evaluation metrics in depth, including why PR AUC beats ROC AUC on imbalanced data, threshold selection, calibration, and regression and ranking metrics, plus metrics for generated text (BLEU, ROUGE, embeddings, linguistic quality, distinct-n, self-BLEU, entropy, MAUVE, coverage, task-specific metrics and groundedness) and KNN. Four calculators make the numbers concrete.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
@@ -93,13 +93,14 @@
     <li><a href="#calibration">Calibration</a></li>
     <li><a href="#regression">Regression and forecasting metrics</a></li>
     <li><a href="#ranking">Ranking, recommendation and business metrics</a></li>
+    <li><a href="#genmetrics">Evaluating generated text: the metric families</a></li>
     <li><a href="#chooser">"What does this training curve mean?" chooser</a></li>
     <li><a href="#scenarios">Scenarios</a></li>
     <li><a href="#cheat">Searchable reference</a></li>
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (24 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (32 questions)</a></li>
   </ol>
 </nav>
 
@@ -301,27 +302,152 @@
 <div class="key">Offline metrics choose candidates; <strong>online experiments</strong> decide launches. A model can improve NDCG offline and still lose an A/B test on revenue.</div>
 
 <!-- ============================================================ -->
-<h2 id="chooser">14. "What does this training curve mean?" chooser</h2>
+<h2 id="genmetrics">14. Evaluating generated text: the metric families</h2>
+<p>Generated text (summaries, translations, answers, chat replies) rarely has one right answer, so no single number captures quality. Metrics fall into families, and each family answers a different question. Good evaluation combines several, and model-based and human judgement sit on top (see <a href="llm-evaluation.html#metrictypes">LLM evaluation</a>).</p>
+<table>
+  <tr><th>Family</th><th>Question it answers</th><th>Examples</th><th>Needs</th></tr>
+  <tr><td><strong>Lexical similarity</strong></td><td>Does the output use the same words as a reference?</td><td>Exact match, BLEU, ROUGE-N, ROUGE-L, chrF, METEOR</td><td>One or more reference texts</td></tr>
+  <tr><td><strong>Semantic (embedding) similarity</strong></td><td>Does it mean the same thing, even with different words?</td><td>Cosine similarity of sentence embeddings, BERTScore</td><td>References plus an embedding model</td></tr>
+  <tr><td><strong>Linguistic quality</strong></td><td>Is it well written: fluent, coherent, grammatical, readable?</td><td>Perplexity, fluency and coherence autoraters, readability scores, human ratings</td><td>A language model or judge; usually no reference</td></tr>
+  <tr><td><strong>Diversity</strong></td><td>Does the model say different things, or repeat itself?</td><td>Distinct-n, self-BLEU, n-gram entropy</td><td>Many outputs; no reference</td></tr>
+  <tr><td><strong>Distribution similarity</strong></td><td>Does the model's text, as a whole, look like human text?</td><td>MAUVE; k-nearest-neighbour (KNN) precision, recall, density and coverage</td><td>Thousands of model and human samples, embedded</td></tr>
+  <tr><td><strong>Coverage</strong></td><td>Did the output include the content it should?</td><td>Key-fact coverage, ROUGE recall, extractive coverage, KNN coverage</td><td>Source, reference or key-point list</td></tr>
+  <tr><td><strong>Task-specific</strong></td><td>Did it do the job?</td><td>Accuracy or F1 for labels, exact match and token F1 for QA, pass@k for code, word error rate for speech, schema validity, tool-call correctness</td><td>Task ground truth or executable checks</td></tr>
+  <tr><td><strong>Groundedness</strong></td><td>Is every claim supported by the provided context?</td><td>Groundedness autoraters, entailment (NLI) checks, Check Grounding API, citation precision</td><td>The context the model was given</td></tr>
+</table>
+<div class="mn"><strong>"Words, meaning, writing, variety, distribution, coverage, job, sources."</strong> Ask which of these the question actually cares about before choosing a metric.</div>
+
+<h3>Lexical similarity: BLEU and ROUGE</h3>
+<table>
+  <tr><th>Metric</th><th>How it's computed</th><th>Orientation</th><th>Typical use</th></tr>
+  <tr><td><strong>Exact match</strong></td><td>1 if the output equals the reference after normalization, else 0</td><td>All or nothing</td><td>Labels, extracted fields, short factual answers</td></tr>
+  <tr><td><strong>BLEU</strong></td><td>Geometric mean of clipped n-gram precisions (usually n = 1 to 4) × a <strong>brevity penalty</strong>: BP = 1 if the candidate is longer than the reference, else e^(1 − r/c)</td><td><strong>Precision</strong>: how much of the output appears in the reference</td><td>Machine translation; corpus-level, not single sentences</td></tr>
+  <tr><td><strong>ROUGE-N</strong></td><td>Overlap of n-grams, usually reported as recall (share of reference n-grams found in the output) or F1</td><td><strong>Recall</strong>: how much of the reference the output covers</td><td>Summarization</td></tr>
+  <tr><td><strong>ROUGE-L</strong></td><td>Longest common subsequence (in order, gaps allowed), as an F-measure</td><td>Recall-leaning, rewards word order</td><td>Summarization, short generation</td></tr>
+  <tr><td>chrF, METEOR</td><td>Character n-gram F-score; unigram matching with stems and synonyms</td><td>Balanced</td><td>Translation, especially morphologically rich languages</td></tr>
+</table>
+<div class="mn"><strong>"BLEU = precision for translation; ROUGE = recall for summaries."</strong> BLEU's brevity penalty exists because precision alone rewards very short outputs.</div>
+<div class="warn">Lexical metrics penalize correct paraphrases ("the car is fast" vs "the automobile is quick" share almost nothing) and reward outputs that copy reference wording while getting a fact wrong. Use them where wording is constrained, or as a cheap regression signal.</div>
+
+<h3>Semantic similarity: embeddings and BERTScore</h3>
+<ul>
+  <li><strong>Embedding cosine similarity</strong>: embed the output and the reference with a text embedding model and compare the vectors. Paraphrases score high. Cheap, but one vector per text blurs details.</li>
+  <li><strong>BERTScore</strong>: embed every token with a contextual model, greedily match each candidate token to its most similar reference token, and report precision, recall and F1 of those matches. Finer grained than one vector.</li>
+</ul>
+<div class="warn">Embedding similarity can stay high when meaning flips: "the payment was approved" and "the payment was not approved" sit close in embedding space. It measures topical and semantic closeness, not correctness or groundedness.</div>
+
+<h3>Linguistic quality</h3>
+<table>
+  <tr><th>Measure</th><th>What it captures</th><th>Caveat</th></tr>
+  <tr><td><strong>Perplexity</strong></td><td>exp(cross-entropy): how surprised a language model is by the text; lower = more fluent and predictable to that model</td><td>Repetitive, bland text has low perplexity. Only comparable with the same model and tokenizer</td></tr>
+  <tr><td><strong>Fluency</strong></td><td>Grammatical, natural sentences</td><td>Usually rated by an autorater or humans</td></tr>
+  <tr><td><strong>Coherence</strong></td><td>Ideas follow logically; the text holds together</td><td>Judge- or human-rated; a fluent text can be incoherent</td></tr>
+  <tr><td>Readability scores</td><td>Sentence and word length (for example Flesch reading ease)</td><td>Says nothing about meaning or accuracy</td></tr>
+</table>
+<p>Agent Platform Evals has prebuilt model-based <strong>fluency</strong> and <strong>coherence</strong> metrics alongside safety, groundedness and instruction following.</p>
+<div class="warn">Fluent isn't correct. A hallucinated answer can score perfectly on fluency, coherence and perplexity. Pair linguistic-quality metrics with groundedness or task metrics.</div>
+
+<h3>Diversity: distinct-n, self-BLEU and entropy</h3>
+<p>Diversity metrics look at a <em>set</em> of outputs, for example 500 product descriptions or 20 samples for one prompt, and ask whether the model repeats itself. They catch degenerate repetition and mode collapse, often caused by greedy decoding or very low temperature.</p>
+<table>
+  <tr><th>Metric</th><th>Formula</th><th>Read it as</th></tr>
+  <tr><td><strong>Distinct-n</strong> (distinct-1, distinct-2)</td><td>Unique n-grams ÷ total n-grams across all outputs</td><td><strong>Higher = more diverse</strong>. Falls as outputs get longer, so compare at similar lengths</td></tr>
+  <tr><td><strong>Self-BLEU</strong></td><td>Average BLEU of each output scored against all the <em>other</em> outputs as references</td><td><strong>Lower = more diverse</strong>: high self-BLEU means outputs copy each other</td></tr>
+  <tr><td><strong>Entropy</strong> (n-gram entropy)</td><td>H = −Σ p(g) log₂ p(g) over the n-gram frequency distribution</td><td><strong>Higher = more diverse</strong>: probability spread over many n-grams</td></tr>
+</table>
+<div class="warn">Watch the direction: distinct-n and entropy go <em>up</em> with diversity, self-BLEU goes <em>down</em>. And diversity alone is easy to game: random text is very diverse. Always read diversity next to a quality metric.</div>
+<div class="note">Entropy also appears elsewhere: cross-entropy is the training loss (log loss), perplexity is exp(cross-entropy), and the entropy of a model's next-token distribution is used as an uncertainty signal for possible hallucinations.</div>
+
+<h3>Distribution similarity: MAUVE and KNN-based metrics</h3>
+<p>These compare the whole <em>distribution</em> of model text with human text, capturing quality and diversity together. They don't need paired references, but they need many samples (typically thousands).</p>
+<ul>
+  <li><strong>MAUVE</strong>: embed human and model texts with a large language model, cluster the embeddings (k-means) into histograms, and trace a divergence curve between the two distributions. MAUVE is the area under that curve, from 0 to 1; <strong>higher = closer to human text</strong>. It penalizes both nonsense the model produces (quality errors) and human-like text it never produces (diversity errors).</li>
+  <li><strong>KNN precision</strong>: share of generated samples that fall inside the neighbourhood of real samples (each real sample's radius = distance to its k-th nearest real neighbour). Measures quality or realism.</li>
+  <li><strong>KNN recall</strong>: share of real samples inside the generated samples' neighbourhoods. Measures diversity: low recall means the model misses parts of the real distribution.</li>
+  <li><strong>Density and coverage</strong>: more outlier-robust variants. <strong>Coverage</strong> = share of real samples whose neighbourhood contains at least one generated sample, so it detects mode collapse.</li>
+</ul>
+
+<h3>Coverage: did the output include what it should?</h3>
+<table>
+  <tr><th>Meaning of coverage</th><th>How it's measured</th></tr>
+  <tr><td>Content coverage (summaries, reports)</td><td>Share of required key facts or points present, checked against a key-point list by rules, a judge or humans; ROUGE recall is a rough lexical proxy</td></tr>
+  <tr><td>Extractive coverage and density</td><td>How much of a summary is copied in fragments from the source. High coverage and density mean the "abstractive" model is mostly copying</td></tr>
+  <tr><td>Distribution coverage (KNN)</td><td>Share of real samples near at least one generated sample (above)</td></tr>
+  <tr><td>Recommendation and catalogue coverage</td><td>Share of items ever recommended (section 13)</td></tr>
+</table>
+
+<h3>Task-specific metrics</h3>
+<p>When the output feeds a task, measure the task directly. These are usually the most decision-relevant numbers.</p>
+<table>
+  <tr><th>Task</th><th>Metric</th></tr>
+  <tr><td>Classification or labelling with an LLM</td><td>Accuracy, precision, recall, F1 against labels</td></tr>
+  <tr><td>Extractive question answering</td><td>Exact match and token-level F1 against the answer span</td></tr>
+  <tr><td>Code generation</td><td><strong>pass@k</strong>: share of problems where at least one of k samples passes unit tests</td></tr>
+  <tr><td>Speech recognition</td><td>Word error rate (WER)</td></tr>
+  <tr><td>Structured output, function calling, agents</td><td>Schema validity, tool-call name and parameter match, trajectory metrics, task success rate</td></tr>
+  <tr><td>Translation and summarization</td><td>BLEU or ROUGE plus model-based quality, or prebuilt summarization and question-answering quality metrics</td></tr>
+  <tr><td>Business outcome</td><td>Deflection rate, resolution time, conversion: measured online</td></tr>
+</table>
+
+<h3>Groundedness</h3>
+<ul>
+  <li><strong>Groundedness</strong> (faithfulness) asks whether every claim in the answer is supported by the context the model was given: retrieved documents, a source document or tool results. It's the core RAG metric.</li>
+  <li>Measure it with a groundedness autorater (pointwise, in Agent Platform Evals), entailment (natural language inference, NLI) models that check each claim against the context, the <strong>Check Grounding API</strong>, or citation precision and recall.</li>
+  <li>Groundedness ≠ correctness: an answer can be faithful to a wrong document. And it ≠ relevance: a grounded answer can ignore the question. Track answer relevance and retrieval quality too (see <a href="rag-failure-modes.html">RAG failure modes</a>).</li>
+</ul>
+<div class="key">Pick metrics from the requirement: lexical metrics for constrained wording, embeddings for paraphrase-tolerant similarity, linguistic quality for readability, diversity and distribution metrics for open-ended generation at scale, coverage for completeness, task metrics for the job, and groundedness whenever answers must come from provided sources.</div>
+<div class="note">On the PMLE exam, the names that appear most are BLEU, ROUGE, exact match, groundedness, fluency, coherence, safety and task-specific metrics, often in the context of Agent Platform Evals. Distinct-n, self-BLEU, MAUVE and KNN-based metrics come from research and open-source libraries; know what each measures and which direction is better.</div>
+
+<h3>K-nearest neighbours (KNN) as a model</h3>
+<p>KNN is also a classic supervised algorithm, and the same nearest-neighbour idea powers vector search and example-based explanations.</p>
+<ul>
+  <li>To predict, find the k closest training examples (Euclidean or cosine distance) and take a majority vote (classification) or average (regression). There's no training step beyond storing the data, so it's a "lazy learner": prediction cost grows with the dataset.</li>
+  <li><strong>Small k</strong> = low bias, high variance (noisy, overfits); <strong>large k</strong> = smoother, higher bias. Choose k with cross-validation; odd k avoids ties in binary problems.</li>
+  <li><strong>Scale features</strong> first, or large-range features dominate the distance. It suffers from the curse of dimensionality: in high dimensions, distances become similar.</li>
+  <li>At scale, exact KNN is replaced by <strong>approximate nearest neighbour</strong> (ANN) search, as in Vector Search, trading a little recall for large speed gains.</li>
+</ul>
+
+<h3>Overlap calculator: BLEU and ROUGE</h3>
+<p>Type a candidate and a reference. This is a simplified sentence-level version (BLEU up to bigrams with smoothing, ROUGE-1 and ROUGE-L); real toolkits differ in tokenization and smoothing.</p>
+<div class="card">
+  <div class="tool">
+    <label>Candidate (model output)<br><textarea id="oC" rows="3" style="width:100%;padding:8px 10px;border-radius:6px;border:1px solid #3e3c58;background:var(--panel2);color:var(--text);font:inherit">the cat sat on the mat</textarea></label>
+    <label>Reference<br><textarea id="oR" rows="3" style="width:100%;padding:8px 10px;border-radius:6px;border:1px solid #3e3c58;background:var(--panel2);color:var(--text);font:inherit">there is a cat on the mat</textarea></label>
+  </div>
+  <div class="outbox mono" id="oOut"></div>
+</div>
+<h3>Diversity calculator: distinct-n, entropy and self-BLEU</h3>
+<p>Paste several model outputs, one per line.</p>
+<div class="card">
+  <textarea id="dvT" rows="5" style="width:100%;padding:8px 10px;border-radius:6px;border:1px solid #3e3c58;background:var(--panel2);color:var(--text);font:inherit">thanks for your order, it will ship soon
+thanks for your order, it will ship soon
+thanks for your purchase, it ships tomorrow
+your parcel is on its way and should arrive friday</textarea>
+  <div class="outbox mono" id="dvOut" style="margin-top:10px"></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="chooser">15. "What does this training curve mean?" chooser</h2>
 <p>Pick an item to see what it means, why, and the tempting wrong choice.</p>
 <div class="pick" id="pick"></div>
 <div class="outbox" id="pickOut">Pick one above.</div>
 
 <!-- ============================================================ -->
-<h2 id="scenarios">15. Scenarios</h2>
+<h2 id="scenarios">16. Scenarios</h2>
 <p>Exam-style situations: how to diagnose each one, the likely cause and the fix.</p>
 <div id="scnRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="cheat">16. Searchable reference</h2>
+<h2 id="cheat">17. Searchable reference</h2>
 <input id="search" type="text" placeholder="Filter, e.g. overfit, L1, dropout, PR AUC, calibration, RMSE…">
 <table id="cheatTable"><thead><tr><th>Item</th><th>Meaning</th></tr></thead><tbody></tbody></table>
 
 <!-- ============================================================ -->
-<h2 id="flash">17. Flashcards (click to flip)</h2>
+<h2 id="flash">18. Flashcards (click to flip)</h2>
 <div class="flash" id="flashRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="examtraps">18. Exam gotchas: how wrong options are built</h2>
+<h2 id="examtraps">19. Exam gotchas: how wrong options are built</h2>
 <p>Scenario questions usually have one option that meets every requirement and three that look as if they do. Each pattern below shows why a wrong option looks right, why it's wrong, and what to check in the question before you choose.</p>
 <div id="gtRoot"></div>
 <h3>Spot the trap drill</h3>
@@ -331,7 +457,7 @@
 <button id="drillReset" class="alt" type="button">Reset drill</button>
 
 <!-- ============================================================ -->
-<h2 id="traps">19. Common gotchas in one list</h2>
+<h2 id="traps">20. Common gotchas in one list</h2>
 <div class="key"><ol>
 <li><strong>Both errors high = bias; big gap = variance.</strong> The fixes are opposite.</li>
 <li><strong>More data fixes variance, not bias.</strong></li>
@@ -347,10 +473,13 @@
 <li><strong>Macro averages expose rare-class failure</strong> that accuracy hides.</li>
 <li><strong>Offline metrics pick candidates; A/B tests decide launches.</strong></li>
 <li><strong>Validation better than training</strong>: check dropout effects and leakage before celebrating.</li>
+<li><strong>BLEU is precision for translation; ROUGE is recall for summaries</strong>; both miss paraphrases.</li>
+<li><strong>Self-BLEU: lower is more diverse</strong>; distinct-n and entropy: higher is more diverse.</li>
+<li><strong>Fluent isn't grounded</strong>: check claims against the provided context.</li>
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">20. Practice quiz (24 questions)</h2>
+<h2 id="quiz">21. Practice quiz (32 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -385,6 +514,8 @@ const scenarios = [
   { t: "A model with better offline NDCG lost the A/B test", diag: "Compare offline metric with the online business metric.", cause: "Offline proxy doesn't capture what users value (diversity, freshness).", fix: "Decide launches online; add the missing factors to offline evaluation." },
   { t: "Hyperparameters tuned on the test set report 0.93; production gives 0.86", diag: "Check which data guided each choice.", cause: "Test set used for tuning, so its score is optimistic.", fix: "Tune on validation (or cross-validation); keep a clean test set." },
   { t: "Forecast MAPE looks terrible for slow-moving products", diag: "Look at actuals near zero.", cause: "MAPE explodes when actuals are tiny.", fix: "Use WAPE, MAE or sMAPE for intermittent demand." },
+  { t: "A tuned chatbot scores higher ROUGE but users rate it worse", diag: "Read samples; add model-based quality, groundedness and diversity metrics.", cause: "Tuning made answers copy reference phrasing; ROUGE rewards wording, not usefulness.", fix: "Evaluate with pairwise model-based quality and groundedness, calibrated on human ratings; keep ROUGE as a secondary signal." },
+  { t: "Generated marketing copy all sounds the same", diag: "Compute distinct-n and self-BLEU over a batch of outputs.", cause: "Greedy decoding or very low temperature collapsing to safe phrasing.", fix: "Raise temperature or use top-p sampling, vary prompts; track diversity next to a quality metric." },
   { t: "Macro F1 is low while accuracy is high in a 10-class problem", diag: "Per-class precision and recall.", cause: "Rare classes are poorly predicted; accuracy is dominated by common classes.", fix: "Class weights, more data for rare classes, report macro metrics." },
 ];
 
@@ -441,6 +572,28 @@ const cheat = [
   ["NDCG", "Graded ranking quality with position discount"],
   ["MAP / MRR", "Ranking: average precision / reciprocal rank of first hit"],
   ["Precision@k", "Share of top k that are relevant"],
+  ["Lexical similarity", "Word overlap with references: exact match, BLEU, ROUGE"],
+  ["BLEU", "Clipped n-gram precision × brevity penalty; translation"],
+  ["Brevity penalty", "Stops BLEU rewarding very short outputs"],
+  ["ROUGE-N / ROUGE-L", "N-gram recall / longest-common-subsequence F; summarization"],
+  ["Embedding similarity", "Cosine similarity of text embeddings; tolerates paraphrase"],
+  ["BERTScore", "Token-level embedding matches: precision, recall, F1"],
+  ["Linguistic quality", "Fluency, coherence, grammar, readability"],
+  ["Perplexity", "exp(cross-entropy); lower = more predictable to the language model"],
+  ["Fluency / coherence", "Well-formed sentences / logically connected ideas; judge- or human-rated"],
+  ["Distinct-n", "Unique n-grams ÷ total n-grams; higher = more diverse"],
+  ["Self-BLEU", "BLEU of each output vs the others; lower = more diverse"],
+  ["N-gram entropy", "−Σ p log p over n-grams; higher = more diverse"],
+  ["MAUVE", "Area under divergence curve between model and human text distributions; 0-1, higher = closer"],
+  ["KNN precision / recall", "Share of generated near real (quality) / real near generated (diversity)"],
+  ["Coverage (generation)", "Share of required content present; or real samples near a generated one"],
+  ["Task-specific metrics", "Measure the job: F1, exact match, pass@k, WER, schema validity"],
+  ["pass@k", "Share of coding problems where one of k samples passes the tests"],
+  ["Word error rate (WER)", "Speech recognition errors per reference word"],
+  ["Groundedness", "Every claim supported by the provided context"],
+  ["Check Grounding API", "Scores how well an answer is supported by given facts"],
+  ["K-nearest neighbours (KNN)", "Predict from the k closest examples; scale features; small k = high variance"],
+  ["Approximate nearest neighbour (ANN)", "Fast, slightly inexact KNN for vector search at scale"],
 ];
 
 const cards = [
@@ -470,6 +623,16 @@ const cards = [
   ["Who decides launches?", "Online A/B tests"],
   ["Tune hyperparameters on…", "Validation or cross-validation"],
   ["Forecast validation", "Backtesting with rolling windows"],
+  ["BLEU is precision or recall?", "Precision (plus brevity penalty)"],
+  ["ROUGE is precision or recall?", "Recall-oriented"],
+  ["Self-BLEU high means…", "Outputs are repetitive (low diversity)"],
+  ["Distinct-2 high means…", "Many unique bigrams (high diversity)"],
+  ["MAUVE compares…", "Model vs human text distributions"],
+  ["Paraphrase-tolerant similarity", "Embeddings or BERTScore"],
+  ["Low perplexity guarantees quality?", "No: repetitive text is low perplexity"],
+  ["Answer supported by retrieved context", "Groundedness"],
+  ["Code generation metric", "pass@k"],
+  ["KNN: must do before distances", "Scale the features"]
 ];
 
 const traps = [
@@ -487,6 +650,9 @@ const traps = [
   "<strong>Macro averages expose rare-class failure</strong> that accuracy hides.",
   "<strong>Offline metrics pick candidates; A/B tests decide launches.</strong>",
   "<strong>Validation better than training</strong>: check dropout effects and leakage before celebrating.",
+  "<strong>BLEU is precision for translation; ROUGE is recall for summaries</strong>; both miss paraphrases.",
+  "<strong>Self-BLEU: lower is more diverse</strong>; distinct-n and entropy: higher is more diverse.",
+  "<strong>Fluent isn't grounded</strong>: check claims against the provided context.",
 ];
 
 const questions = [
@@ -513,7 +679,15 @@ const questions = [
   { q: "Which loss is less sensitive to outliers than MSE while still smooth near zero?", opts: ["Log loss", "Hinge loss", "Huber loss", "Cross-entropy"], a: 2, why: "Huber is quadratic for small errors and linear for large ones." },
   { q: "What does an ROC AUC of 0.5 mean?", opts: ["Perfect ranking", "The model ranks positives no better than random", "Half the predictions are positive", "The threshold is 0.5"], a: 1, why: "AUC is the probability a random positive outranks a random negative." },
   { q: "In BigQuery ML, how do you see precision and recall at several thresholds to pick one?", opts: ["ML.ROC_CURVE, or ML.CONFUSION_MATRIX with a threshold", "ML.FORECAST", "ML.GENERATE_TEXT", "ML.DETECT_ANOMALIES"], a: 0, why: "Both functions expose threshold-dependent metrics." },
-  { q: "A deep network's first layers barely change during training. What's the likely cause and fix?", opts: ["Overfitting; add dropout", "Exploding gradients; raise the learning rate", "Too much data; downsample", "Vanishing gradients; use ReLU-family activations, residual connections or batch normalization"], a: 3, why: "Gradients shrink through many saturating layers." }
+  { q: "A deep network's first layers barely change during training. What's the likely cause and fix?", opts: ["Overfitting; add dropout", "Exploding gradients; raise the learning rate", "Too much data; downsample", "Vanishing gradients; use ReLU-family activations, residual connections or batch normalization"], a: 3, why: "Gradients shrink through many saturating layers." },
+  { q: "Why does BLEU include a brevity penalty?", opts: ["Because n-gram precision alone rewards very short outputs that contain only safe words", "To reward longer translations", "To measure fluency", "To compare outputs with each other"], a: 0, why: "A two-word output can have perfect precision; the penalty discounts candidates shorter than the reference." },
+  { q: "A summarizer should include as much of the reference summary's content as possible. Which lexical metric orientation fits?", opts: ["BLEU, because it's precision-oriented", "Self-BLEU", "ROUGE, because it's recall-oriented", "Perplexity"], a: 2, why: "ROUGE measures how much of the reference appears in the output." },
+  { q: "A product-description generator produces near-identical text for every item. Which result would confirm low diversity?", opts: ["High distinct-2", "High self-BLEU and low distinct-n", "High n-gram entropy", "High MAUVE"], a: 1, why: "Repetition raises self-BLEU and lowers distinct-n and entropy." },
+  { q: "Two answers say the same thing in completely different words, but BLEU and ROUGE score them near zero. Which metric family would recognize the match?", opts: ["Exact match", "Diversity metrics", "Brevity penalty", "Embedding similarity or BERTScore"], a: 3, why: "Embedding-based metrics compare meaning, so paraphrases score high." },
+  { q: "A RAG assistant's answers read fluently and score well on coherence, but some state facts not in the retrieved documents. Which metric targets this?", opts: ["Perplexity", "Groundedness", "Distinct-1", "ROUGE-L against the question"], a: 1, why: "Groundedness checks each claim against the provided context; fluency doesn't." },
+  { q: "What does MAUVE compare?", opts: ["One output with one reference, word by word", "Training and serving feature distributions", "The distribution of model-generated text with human text, in embedding space", "Latency of two endpoints"], a: 2, why: "MAUVE scores how close the two text distributions are, capturing quality and diversity together; higher is closer." },
+  { q: "A k-nearest-neighbours classifier performs poorly because one feature (annual income) is in the tens of thousands while others are between 0 and 1. What's the fix?", opts: ["Scale or standardize the features before computing distances", "Increase k to 100", "Use ROUGE", "Remove all small-range features"], a: 0, why: "Distances are dominated by large-range features unless features are scaled." },
+  { q: "Which is a task-specific metric for a code-generation model?", opts: ["BLEU against a reference solution", "pass@k on unit tests", "Self-BLEU", "Fluency"], a: 1, why: "Running the code against tests measures whether it does the job, which overlap with one reference can't." }
 ];
 
 const samples = [];
@@ -528,6 +702,8 @@ const examGotchas = [
   { p: "Choices made on the test set", looks: "Tuning the threshold or hyperparameters on the test set uses the most realistic data available.", wrong: "Any choice made by looking at a dataset uses it up. The test score then becomes optimistic and no longer estimates production performance.", check: "Hyperparameters, features and thresholds come from validation data or cross-validation; the test set is scored once at the end." },
   { p: "Shuffled cross-validation on time series", looks: "k-fold cross-validation sounds more rigorous than a single hold-out.", wrong: "Shuffling time-ordered data trains on the future and validates on the past, so the estimate is too optimistic for forecasting.", check: "If the data is ordered in time, use rolling or expanding-window validation (backtesting) with no shuffling." },
   { p: "A regression metric that misbehaves on the data", looks: "MAPE is easy to explain as a percentage, and RMSE is the common default.", wrong: "MAPE blows up when actual values are near zero (intermittent demand), and RMSE lets a few huge misses dominate when the stem says outliers shouldn't drive decisions.", check: "Look for zeros or near-zero actuals (prefer WAPE or MAE), and for whether large misses are disproportionately costly (RMSE) or not (MAE)." },
+  { p: "The wrong metric family for generated text", looks: "BLEU, ROUGE, perplexity and embedding similarity are all standard text metrics.", wrong: "Each answers one question. Overlap misses paraphrases, embeddings miss negation, fluency misses hallucination, and none of them checks sources.", check: "Name what the stem cares about (wording, meaning, writing quality, variety, completeness, the task, or source support) and pick that family." },
+  { p: "Diversity metric read in the wrong direction", looks: "A higher number usually means better.", wrong: "Self-BLEU goes up when outputs repeat each other, the opposite of distinct-n and entropy.", check: "For self-BLEU, lower is more diverse. And check diversity next to quality, since random text is maximally diverse." },
   { p: "An offline win treated as a launch decision", looks: "A higher offline NDCG or AUC is a concrete, measurable improvement.", wrong: "Offline metrics are proxies. The stem's goal is revenue, retention or click-through, which only an online experiment measures.", check: "If the goal is a business outcome, the deciding evidence is an A/B test on that outcome, not the offline metric." }
 ];
 
@@ -543,7 +719,9 @@ const drill = [
   { s: "Training loss for a recurrent network turns into NaN after a few hundred steps.", o: "Lower the learning rate, clip gradients, and check the inputs for NaN or infinite values.", ok: true, why: "Exploding gradients and bad inputs are the usual causes of NaN loss, and these steps address both." },
   { s: "Report forecast accuracy for products that often sell zero units on a given day.", o: "Use MAPE as the headline metric.", ok: false, why: "MAPE divides by the actual value, so it breaks near zero. WAPE or MAE handle intermittent demand." },
   { s: "A new ranking model raises offline NDCG; the business goal is revenue per session.", o: "Roll it out to all users because NDCG improved.", ok: false, why: "NDCG is a proxy. Run an A/B test on revenue per session before launching." },
-  { s: "A 20-class classifier where several rare classes matter as much as the common ones.", o: "Report macro-averaged recall and F1 alongside accuracy.", ok: true, why: "Macro averages weight every class equally, so failure on rare classes shows up instead of being hidden by accuracy." }
+  { s: "A 20-class classifier where several rare classes matter as much as the common ones.", o: "Report macro-averaged recall and F1 alongside accuracy.", ok: true, why: "Macro averages weight every class equally, so failure on rare classes shows up instead of being hidden by accuracy." },
+  { s: "Confirm a support bot's answers only state what the retrieved help articles say.", o: "Track perplexity and fluency scores over time.", ok: false, why: "Fluent text can still be unsupported. Groundedness checks claims against the retrieved context." },
+  { s: "Compare two translation systems against professional reference translations on a large test set.", o: "Compute corpus-level BLEU (or chrF) for each, and spot-check with human or model-based ratings.", ok: true, why: "Translation with references is what BLEU was designed for; the spot-check covers its blind spot for paraphrase." }
 ];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -639,6 +817,54 @@ function metrics() {
   $("mOut").innerHTML = out.join("");
 }
 wire([[["pR", "pF", "pP", "pN"], prev], [["mTP", "mFP", "mFN", "mTN", "mCN", "mCP"], metrics]]);
+const toks = s => (s.toLowerCase().match(/[a-z0-9']+/g) || []);
+const ngrams = (t, n) => { const g = []; for (let i = 0; i + n <= t.length; i++) g.push(t.slice(i, i + n).join(" ")); return g; };
+const counts = a => a.reduce((m, x) => (m[x] = (m[x] || 0) + 1, m), {});
+function bleu2(cand, refs) {
+  if (!cand.length) return 0;
+  const p = [1, 2].map(n => {
+    const c = counts(ngrams(cand, n)), maxRef = {};
+    refs.forEach(r => { const rc = counts(ngrams(r, n)); for (const g in rc) maxRef[g] = Math.max(maxRef[g] || 0, rc[g]); });
+    let hit = 0, tot = 0;
+    for (const g in c) { hit += Math.min(c[g], maxRef[g] || 0); tot += c[g]; }
+    return n === 1 ? (tot ? hit / tot : 0) : (hit + 1) / (tot + 1);
+  });
+  if (!p[0]) return 0;
+  const r = refs.map(x => x.length).reduce((b, l) => Math.abs(l - cand.length) < Math.abs(b - cand.length) ? l : b, refs[0].length);
+  const bp = cand.length > r ? 1 : Math.exp(1 - r / cand.length);
+  return bp * Math.sqrt(p[0] * p[1]);
+}
+function lcs(a, b) { const d = Array(b.length + 1).fill(0);
+  for (let i = 1; i <= a.length; i++) { let prev = 0; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = a[i - 1] === b[j - 1] ? prev + 1 : Math.max(d[j], d[j - 1]); prev = t; } }
+  return d[b.length]; }
+function overlap() {
+  const c = toks($("oC").value), r = toks($("oR").value), out = $("oOut");
+  if (!c.length || !r.length) { out.textContent = "Enter a candidate and a reference."; return; }
+  const cc = counts(c), rc = counts(r); let hit = 0;
+  for (const g in cc) hit += Math.min(cc[g], rc[g] || 0);
+  const p1 = hit / c.length, r1 = hit / r.length, f = (p, q) => p + q ? 2 * p * q / (p + q) : 0;
+  const l = lcs(c, r), lp = l / c.length, lr = l / r.length;
+  out.textContent =
+    "BLEU-2 (smoothed, with brevity penalty)  " + bleu2(c, [r]).toFixed(3) + "\n" +
+    "ROUGE-1  precision " + p1.toFixed(3) + "  recall " + r1.toFixed(3) + "  F1 " + f(p1, r1).toFixed(3) + "\n" +
+    "ROUGE-L  LCS " + l + " words  precision " + lp.toFixed(3) + "  recall " + lr.toFixed(3) + "  F1 " + f(lp, lr).toFixed(3) + "\n\n" +
+    "Try a correct paraphrase with different words: every score drops, which is why lexical metrics miss meaning.";
+}
+function diversity() {
+  const lines = $("dvT").value.split("\n").map(toks).filter(t => t.length), out = $("dvOut");
+  if (lines.length < 2) { out.textContent = "Enter at least two outputs, one per line."; return; }
+  const all = [].concat(...lines);
+  const distinct = n => { const g = [].concat(...lines.map(t => ngrams(t, n))); return g.length ? new Set(g).size / g.length : 0; };
+  const uc = counts(all), H = -Object.values(uc).reduce((s, k) => s + (k / all.length) * Math.log2(k / all.length), 0);
+  const sb = lines.reduce((s, t, i) => s + bleu2(t, lines.filter((_, j) => j !== i)), 0) / lines.length;
+  out.textContent =
+    "Outputs: " + lines.length + "   tokens: " + all.length + "\n\n" +
+    "Distinct-1         " + distinct(1).toFixed(3) + "   higher = more diverse\n" +
+    "Distinct-2         " + distinct(2).toFixed(3) + "   higher = more diverse\n" +
+    "Unigram entropy    " + H.toFixed(2) + " bits   higher = more diverse\n" +
+    "Self-BLEU-2        " + sb.toFixed(3) + "   LOWER = more diverse";
+}
+wire([[["oC", "oR"], overlap], [["dvT"], diversity]]);
 </script>
 </body>
 </html>
