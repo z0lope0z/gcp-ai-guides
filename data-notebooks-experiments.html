@@ -40,7 +40,7 @@
   .outbox { background:#17161f; border-radius:8px; padding:14px; min-height:60px; }
   .tool { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
   @media (max-width:720px) { .tool { grid-template-columns:1fr; } }
-  .tool select, .tool input, #search { width:100%; padding:8px 10px; border-radius:6px; border:1px solid #3e3c58; background:var(--panel2); color:var(--text); font-size:1em; }
+  .tool select, .tool input, .tool textarea, #search { width:100%; padding:8px 10px; border-radius:6px; border:1px solid #3e3c58; background:var(--panel2); color:var(--text); font-size:1em; }
   .mono { font-family:ui-monospace,Menlo,monospace; white-space:pre-wrap; }
   .flash { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px; }
   .fc { background:var(--panel); border:1px solid #3e3c58; border-radius:10px; padding:16px; min-height:110px; cursor:pointer; display:flex; align-items:center; justify-content:center; text-align:center; }
@@ -75,13 +75,14 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Section 2 · 2.1–2.3</span></div>
 <h1>Data tools, Feature Store, notebooks and experiment tracking</h1>
-<p class="subtitle">Section 2 on Google Cloud: where each kind of data lives, choosing BigQuery, Dataflow, Spark or pandas for preprocessing, the BigQuery-backed Feature Store, protecting PII, Workbench vs Colab Enterprise and their security, and tracking experiments, artifacts and lineage.</p>
+<p class="subtitle">Section 2 on Google Cloud: where each kind of data lives, choosing BigQuery, Dataflow, Spark or pandas for preprocessing, validating data with TensorFlow Data Validation, the BigQuery-backed Feature Store, protecting PII, Workbench vs Colab Enterprise and their security, and tracking experiments, artifacts and lineage.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
   <ol>
     <li><a href="#data">Where data lives</a></li>
     <li><a href="#preprocess">Choosing a preprocessing tool</a></li>
+    <li><a href="#tfdv">TensorFlow Data Validation (TFDV)</a></li>
     <li><a href="#featurestore">Feature Store on Agent Platform</a></li>
     <li><a href="#privacy">Privacy and sensitive data</a></li>
     <li><a href="#notebooks">Prototyping in notebooks</a></li>
@@ -93,7 +94,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (20 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (26 questions)</a></li>
   </ol>
 </nav>
 
@@ -129,7 +130,7 @@
 <h3>Data validation and quality</h3>
 <table>
   <tr><th>Tool</th><th>Use</th></tr>
-  <tr><td>TensorFlow Data Validation (TFDV)</td><td>Infer a schema, compute statistics, detect anomalies and skew between datasets</td></tr>
+  <tr><td>TensorFlow Data Validation (TFDV)</td><td>Infer a schema, compute statistics, detect anomalies and skew between datasets (<a href="#tfdv">section 3</a>)</td></tr>
   <tr><td>Dataplex Universal Catalog data quality and profiling</td><td>Rules and profiles on BigQuery tables; lineage and discovery across the data estate</td></tr>
   <tr><td>Pipeline validation steps</td><td>Fail fast on row counts, nulls, ranges and schema changes before training</td></tr>
 </table>
@@ -141,7 +142,97 @@
 </ul>
 
 <!-- ============================================================ -->
-<h2 id="featurestore">3. Feature Store on Agent Platform</h2>
+<h2 id="tfdv">3. TensorFlow Data Validation (TFDV)</h2>
+<p>TFDV is an open-source library for checking data before it reaches a model. It summarizes a dataset as statistics, turns those statistics into a <strong>schema</strong> (what valid data looks like), and then checks every new dataset against the schema and against earlier datasets. It runs in a notebook for small data and on <strong>Dataflow</strong> (Apache Beam) for large data. Inside TensorFlow Extended (TFX) pipelines its jobs are done by the StatisticsGen, SchemaGen and ExampleValidator components.</p>
+
+<h3>The workflow: statistics, schema, validate, fix</h3>
+<table>
+  <tr><th>Step</th><th>Function</th><th>What it produces</th></tr>
+  <tr><td>1. Compute statistics</td><td><code>tfdv.generate_statistics_from_csv</code>, <code>_from_tfrecord</code>, <code>_from_dataframe</code></td><td>Per-feature counts, missing share, min/max/mean, histograms, top values and unique counts</td></tr>
+  <tr><td>2. Look at them</td><td><code>tfdv.visualize_statistics(lhs_statistics=train, rhs_statistics=eval)</code></td><td>A Facets Overview view comparing two datasets side by side</td></tr>
+  <tr><td>3. Infer a schema</td><td><code>tfdv.infer_schema(statistics=train_stats)</code></td><td>Types, required presence, value counts and allowed domains (for example the list of valid <code>country</code> values)</td></tr>
+  <tr><td>4. Review and curate it</td><td><code>tfdv.display_schema</code>, <code>tfdv.write_schema_text</code></td><td>A schema a person has checked, kept in version control</td></tr>
+  <tr><td>5. Validate new data</td><td><code>tfdv.validate_statistics(statistics=new_stats, schema=schema)</code></td><td>An anomalies report: which feature, what's wrong, how bad</td></tr>
+  <tr><td>6. Decide</td><td><code>tfdv.display_anomalies</code></td><td>Fix the data (a real bug) or update the schema (a legitimate change)</td></tr>
+</table>
+<div class="mn"><strong>Memory hook: "Stats, Schema, Spot, Sort."</strong> Compute stats, infer the schema, spot anomalies, then sort each one into "fix the data" or "fix the schema".</div>
+<div class="warn"><strong>Exam trap.</strong> An inferred schema is a starting point, not the truth. It only knows what the training sample contained, so a rare but valid value can show up as an anomaly later. Review the schema once, then update it deliberately, for example by adding a value to a domain or relaxing a presence rule.</div>
+
+<h3>What counts as an anomaly</h3>
+<table>
+  <tr><th>Anomaly</th><th>Example</th><th>Schema setting involved</th></tr>
+  <tr><td>Missing feature or too many nulls</td><td><code>age</code> present in only 80% of rows when it's required</td><td>Presence (<code>min_fraction</code>)</td></tr>
+  <tr><td>Wrong type</td><td><code>zip_code</code> arrives as a float instead of a string</td><td>Feature type</td></tr>
+  <tr><td>Unexpected value</td><td><code>payment_type</code> = "crypto", not in the domain</td><td>String domain, <code>min_domain_mass</code></td></tr>
+  <tr><td>Out of range</td><td><code>age</code> = -3 or 240</td><td>Int or float domain min/max</td></tr>
+  <tr><td>Wrong number of values</td><td>A list feature that should have one value has several</td><td>Value count</td></tr>
+  <tr><td>Training-serving skew</td><td>Category shares at serving differ from training beyond the threshold</td><td><code>skew_comparator</code></td></tr>
+  <tr><td>Drift between spans</td><td>Today's data differs from yesterday's beyond the threshold</td><td><code>drift_comparator</code></td></tr>
+</table>
+
+<h3>Skew and drift checks</h3>
+<p>Skew compares <strong>training with serving</strong> data. Drift compares <strong>consecutive spans</strong> of the same data, such as day N with day N-1. Both are set per feature, with a threshold, and both are off until you configure them.</p>
+<table>
+  <tr><th>Feature type</th><th>Distance</th><th>How it's configured</th></tr>
+  <tr><td>Categorical</td><td>L-infinity: the largest difference in any single category's share</td><td><code>tfdv.get_feature(schema, "payment_type").skew_comparator.infinity_norm.threshold = 0.01</code></td></tr>
+  <tr><td>Numeric</td><td>Jensen-Shannon divergence between histograms</td><td><code>tfdv.get_feature(schema, "fare").drift_comparator.jensen_shannon_divergence.threshold = 0.01</code></td></tr>
+</table>
+<p>Pass the extra dataset to the check: <code>tfdv.validate_statistics(statistics=serving_stats, schema=schema, serving_statistics=…)</code> for skew, or <code>previous_statistics=…</code> for drift. The same distance measures drive Model Monitoring on Agent Platform; see <a href="responsible-ai-monitoring.html#monitoring">Responsible AI and monitoring</a>.</p>
+<table>
+  <tr><th>Kind of skew</th><th>Meaning</th><th>Can statistics catch it?</th></tr>
+  <tr><td>Schema skew</td><td>Training and serving data don't follow the same schema</td><td>Yes: validate both against one schema</td></tr>
+  <tr><td>Distribution skew</td><td>Feature distributions differ between training and serving</td><td>Yes: skew comparator</td></tr>
+  <tr><td>Feature skew</td><td>The same example gets a different feature value at serving, often from duplicated preprocessing code</td><td>Not from summary statistics alone; compare joined training and serving examples, and fix by sharing the transform (for example TensorFlow Transform)</td></tr>
+</table>
+
+<h3>Schema environments</h3>
+<p>Some features legitimately exist in only one place. The label is in training data but never at serving. Without environments, validating serving data reports the label as missing.</p>
+<pre><code>schema.default_environment.append("TRAINING")
+schema.default_environment.append("SERVING")
+tfdv.get_feature(schema, "tips").not_in_environment.append("SERVING")
+
+anomalies = tfdv.validate_statistics(serving_stats, schema, environment="SERVING")</code></pre>
+
+<h3>Fixing an anomaly</h3>
+<pre><code># A legitimate new category: extend the domain
+tfdv.get_domain(schema, "payment_type").value.append("wallet")
+
+# Tolerate a few unexpected values instead of failing on any
+tfdv.get_feature(schema, "company").distribution_constraints.min_domain_mass = 0.9
+
+# Save the curated schema for the pipeline to use
+tfdv.write_schema_text(schema, "gs://my-bucket/schema/schema.pbtxt")</code></pre>
+
+<h3>At scale and in pipelines</h3>
+<ul>
+  <li><strong>Large data:</strong> pass Beam pipeline options to <code>generate_statistics_from_tfrecord</code> or <code>_from_csv</code> to compute statistics on Dataflow.</li>
+  <li><strong>Slices:</strong> <code>tfdv.StatsOptions</code> with slice functions computes statistics per slice (for example per country), so a problem in one segment isn't hidden by the total.</li>
+  <li><strong>TFX components:</strong> StatisticsGen computes statistics, SchemaGen infers a schema (ImportSchemaGen loads a curated one), and ExampleValidator flags anomalies and can stop the run before training. They run on Agent Platform Pipelines; see <a href="pipelines-mlops.html">Pipelines and MLOps</a>.</li>
+  <li><strong>Not TensorFlow-only:</strong> TFDV checks data, not models. It works for data feeding any framework.</li>
+</ul>
+<div class="key"><strong>Key takeaway.</strong> TFDV catches bad data <em>before</em> training or serving: schema problems, unexpected values and missing features, plus skew and drift checks once thresholds are set. For an exam question about "detect schema changes or anomalies in new training data before training", a data validation step (TFDV or ExampleValidator) is the pattern. Retraining, a bigger model and monitoring the model's predictions are not.</div>
+
+<div class="card">
+  <h3 style="margin-top:0">Anomaly-check exercise</h3>
+  <p class="dim">A simplified version of what <code>validate_statistics</code> does for one categorical feature. The domain is every value in the training column. Enter one <code>value share</code> per line.</p>
+  <div class="tool">
+    <label>Training distribution<br><textarea id="vB" rows="4">card 0.60
+cash 0.30
+wallet 0.10</textarea></label>
+    <label>Serving distribution<br><textarea id="vS" rows="4">card 0.48
+cash 0.30
+wallet 0.17
+crypto 0.05</textarea></label>
+    <label>L-infinity skew threshold<br><input id="vT" type="number" min="0" max="1" step="0.01" value="0.1"></label>
+    <label>Minimum domain mass (share that must be in the domain)<br><input id="vM" type="number" min="0" max="1" step="0.01" value="1"></label>
+    <label>Required presence (min_fraction)<br><input id="vP" type="number" min="0" max="1" step="0.01" value="1"></label>
+    <label>Observed presence in serving data<br><input id="vO" type="number" min="0" max="1" step="0.01" value="0.97"></label>
+  </div>
+  <div class="outbox mono" id="vOut"></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="featurestore">4. Feature Store on Agent Platform</h2>
 <p>The <strong>Feature Store</strong> lets teams define features once and reuse them for training and serving, which removes a major source of training-serving skew. The current version is BigQuery-native:</p>
 <ul>
   <li><strong>Feature data stays in BigQuery</strong> (tables or views). A <strong>feature group</strong> registers a BigQuery source and its features.</li>
@@ -158,7 +249,7 @@ point-in-time join with labels                               FetchFeatureValues(
   training dataset                                              endpoint / app</code></pre>
 
 <!-- ============================================================ -->
-<h2 id="privacy">4. Privacy and sensitive data</h2>
+<h2 id="privacy">5. Privacy and sensitive data</h2>
 <table>
   <tr><th>Control</th><th>Use</th></tr>
   <tr><td><strong>Sensitive Data Protection</strong> (formerly Cloud DLP)</td><td>Discover and classify PII (personally identifiable information) in BigQuery and Cloud Storage; de-identify by masking, redaction, bucketing, date shifting, tokenization or format-preserving encryption before training</td></tr>
@@ -171,7 +262,7 @@ point-in-time join with labels                               FetchFeatureValues(
 <div class="warn">Dropping the "name" column isn't de-identification: free text, IDs and combinations of quasi-identifiers (ZIP code, birth date, gender) still identify people. Use Sensitive Data Protection to find and transform them.</div>
 
 <!-- ============================================================ -->
-<h2 id="notebooks">5. Prototyping in notebooks</h2>
+<h2 id="notebooks">6. Prototyping in notebooks</h2>
 <table>
   <tr><th></th><th><strong>Agent Platform Workbench</strong> (instances)</th><th><strong>Colab Enterprise</strong></th></tr>
   <tr><td>What</td><td>A JupyterLab VM you configure: machine type, GPUs, disks, custom containers, extensions</td><td>A managed Colab notebook with runtimes from templates; notebooks stored and shared like documents</td></tr>
@@ -192,7 +283,7 @@ point-in-time join with labels                               FetchFeatureValues(
 <div class="warn">A notebook is a prototyping tool, not a production system. "Schedule the notebook to retrain nightly in production" loses to a pipeline with validation, lineage and alerting, except for genuinely lightweight reporting jobs.</div>
 
 <!-- ============================================================ -->
-<h2 id="experiments">6. Experiments, lineage and the registry</h2>
+<h2 id="experiments">7. Experiments, lineage and the registry</h2>
 <table>
   <tr><th>Tool</th><th>Use</th></tr>
   <tr><td><strong>Experiments</strong> (Agent Platform)</td><td>Log parameters, metrics and artifacts per run from notebooks or jobs; compare runs side by side; autologging for common frameworks</td></tr>
@@ -223,7 +314,7 @@ aiplatform.get_experiment_df()        # compare runs as a DataFrame</code></pre>
 <div class="warn">Comparing two models on different test sets, or tuning the threshold on the test set, invalidates the comparison. Tune on validation; report on a held-out test set.</div>
 
 <!-- ============================================================ -->
-<h2 id="lab">7. Lab: from raw data to a tracked experiment</h2>
+<h2 id="lab">8. Lab: from raw data to a tracked experiment</h2>
 <ol>
   <li>Create a Colab Enterprise notebook (or a Workbench instance with idle shutdown on, no public IP) in <code>us-central1</code>.</li>
   <li>Run Sensitive Data Protection inspection on a sample table with a free-text column; create a de-identified copy (masking or tokenization).</li>
@@ -234,27 +325,27 @@ aiplatform.get_experiment_df()        # compare runs as a DataFrame</code></pre>
 <p><strong>Clean up:</strong> delete the online store, feature view, de-identified tables and notebook runtime.</p>
 
 <!-- ============================================================ -->
-<h2 id="chooser">8. "Which data tool?" chooser</h2>
+<h2 id="chooser">9. "Which data tool?" chooser</h2>
 <p>Pick an item to see what it means, why, and the tempting wrong choice.</p>
 <div class="pick" id="pick"></div>
 <div class="outbox" id="pickOut">Pick one above.</div>
 
 <!-- ============================================================ -->
-<h2 id="scenarios">9. Scenarios</h2>
+<h2 id="scenarios">10. Scenarios</h2>
 <p>Exam-style situations: how to diagnose each one, the likely cause and the fix.</p>
 <div id="scnRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="cheat">10. Searchable reference</h2>
+<h2 id="cheat">11. Searchable reference</h2>
 <input id="search" type="text" placeholder="Filter, e.g. Dataflow, feature view, DLP, Workbench, lineage…">
 <table id="cheatTable"><thead><tr><th>Item</th><th>Meaning</th></tr></thead><tbody></tbody></table>
 
 <!-- ============================================================ -->
-<h2 id="flash">11. Flashcards (click to flip)</h2>
+<h2 id="flash">12. Flashcards (click to flip)</h2>
 <div class="flash" id="flashRoot"></div>
 
 <!-- ============================================================ -->
-<h2 id="examtraps">12. Exam gotchas: how wrong options are built</h2>
+<h2 id="examtraps">13. Exam gotchas: how wrong options are built</h2>
 <p>Scenario questions usually have one option that meets every requirement and three that look as if they do. Each pattern below shows why a wrong option looks right, why it's wrong, and what to check in the question before you choose.</p>
 <div id="gtRoot"></div>
 <h3>Spot the trap drill</h3>
@@ -264,7 +355,7 @@ aiplatform.get_experiment_df()        # compare runs as a DataFrame</code></pre>
 <button id="drillReset" class="alt" type="button">Reset drill</button>
 
 <!-- ============================================================ -->
-<h2 id="traps">13. Common gotchas in one list</h2>
+<h2 id="traps">14. Common gotchas in one list</h2>
 <div class="key"><ol>
 <li><strong>Dataflow for big batch and streaming with one codebase; Dataproc for existing Spark.</strong></li>
 <li><strong>Feature Store is BigQuery-native now</strong>: offline in BigQuery, online via feature views.</li>
@@ -277,10 +368,12 @@ aiplatform.get_experiment_df()        # compare runs as a DataFrame</code></pre>
 <li><strong>Experiments compare runs; ML Metadata holds lineage; Model Registry holds versions.</strong></li>
 <li><strong>Many tiny files starve GPUs</strong>; shard and prefetch.</li>
 <li><strong>Co-locate data and compute</strong> by region.</li>
+<li><strong>An inferred schema is a draft</strong>; review it, then update it deliberately.</li>
+<li><strong>Skew and drift checks are off by default</strong>; set a comparator threshold per feature (L-infinity for categorical, Jensen-Shannon for numeric).</li>
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">14. Practice quiz (20 questions)</h2>
+<h2 id="quiz">15. Practice quiz (26 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -300,7 +393,9 @@ const picks = [
   ["Stream training rows from BigQuery fast", "BigQuery Storage Read API", "Parallel high-throughput reads.", "Exporting to CSV first"],
   ["Detect schema changes and anomalies before training", "TFDV or a pipeline validation step", "Fail fast on bad data.", "Waiting for model metrics to drop"],
   ["Forgotten GPU notebooks run all weekend", "Idle shutdown on Workbench / runtime templates", "Stops paying for idle compute.", "Manual reminders"],
-  ["Why did loss stall at epoch 12?", "Agent Platform TensorBoard", "Curves and profiles per run.", "Model Registry"]
+  ["Why did loss stall at epoch 12?", "Agent Platform TensorBoard", "Curves and profiles per run.", "Model Registry"],
+  ["Training data has a label column that serving data never has", "TFDV schema environments (not_in_environment SERVING)", "Validating serving data without them reports the label as missing.", "Deleting the label from the schema"],
+  ["A new, legitimate category value fails validation", "Update the schema domain and keep the change in version control", "The schema was inferred from older data.", "Disabling validation"]
 ];
 
 const samples = [
@@ -318,7 +413,9 @@ const traps = [
   "<strong>Colab Enterprise for easy sharing and admin-set runtimes; Workbench for customized VMs.</strong>",
   "<strong>Experiments compare runs; ML Metadata holds lineage; Model Registry holds versions.</strong>",
   "<strong>Many tiny files starve GPUs</strong>; shard and prefetch.",
-  "<strong>Co-locate data and compute</strong> by region."
+  "<strong>Co-locate data and compute</strong> by region.",
+  "<strong>An inferred schema is a draft</strong>; review it, then update it deliberately.",
+  "<strong>Skew and drift checks are off by default</strong>; set a comparator threshold per feature (L-infinity for categorical, Jensen-Shannon for numeric)."
 ];
 
 const questions = [
@@ -341,7 +438,13 @@ const questions = [
   { q: "Why is the BigQuery Storage Read API useful for training?", opts: ["It streams table data in parallel at high throughput into training jobs", "It trains models in SQL", "It encrypts data", "It replaces Feature Store"], a: 0, why: "Fast parallel reads avoid slow exports." },
   { q: "A data science team leaves GPU notebooks running over weekends. What's the simplest control?", opts: ["Ask people to remember", "Delete all notebooks weekly", "Move to TPUs", "Enable idle shutdown (Workbench) or admin runtime templates with idle limits"], a: 3, why: "Idle shutdown stops forgotten compute." },
   { q: "Engineers need loss curves and a performance profile of a training job to diagnose a plateau. Which tool fits?", opts: ["Model Registry", "Sensitive Data Protection", "Agent Platform TensorBoard", "Cloud Billing reports"], a: 2, why: "TensorBoard shows training curves and profiles." },
-  { q: "Training in one region reads from a bucket in another, and it's slow with egress charges. What should you do (if residency allows)?", opts: ["Add more workers", "Co-locate the data and training in the same region", "Compress the model", "Use a public IP"], a: 1, why: "Cross-region reads add latency and cost." }
+  { q: "Training in one region reads from a bucket in another, and it's slow with egress charges. What should you do (if residency allows)?", opts: ["Add more workers", "Co-locate the data and training in the same region", "Compress the model", "Use a public IP"], a: 1, why: "Cross-region reads add latency and cost." },
+  { q: "A team wants to stop a training pipeline when a new day's data contains values outside the expected categories or required features are missing. What should they add?", opts: ["Retrain more often", "A larger model", "A TFDV validation step (or TFX ExampleValidator) against a curated schema, failing the run on anomalies", "Model Monitoring on the endpoint"], a: 2, why: "Validating statistics against a schema catches bad data before training spends any compute." },
+  { q: "When validating serving data with TFDV, the label column is always reported as missing. What's the right fix?", opts: ["Define TRAINING and SERVING schema environments and mark the label not_in_environment SERVING", "Add fake labels to serving requests", "Remove the label from the schema entirely", "Lower min_fraction to 0 for every feature"], a: 0, why: "Environments let a feature be required in training but absent at serving." },
+  { q: "Which TFDV setting detects that the share of each payment_type value at serving differs from training?", opts: ["min_domain_mass", "drift_comparator.jensen_shannon_divergence", "not_in_environment", "skew_comparator.infinity_norm.threshold on payment_type"], a: 3, why: "Skew compares training with serving; L-infinity is the distance used for categorical features." },
+  { q: "Day-to-day changes in a numeric feature's distribution need to be flagged. Which configuration fits?", opts: ["skew_comparator with L-infinity", "drift_comparator with a Jensen-Shannon divergence threshold, validated with previous_statistics", "A string domain", "infer_schema on every run"], a: 1, why: "Drift compares consecutive spans; Jensen-Shannon divergence suits numeric features." },
+  { q: "Statistics for 2 TB of TFRecords must be computed with TFDV. How?", opts: ["Load it into a pandas DataFrame on a large Workbench VM", "Sample 1,000 rows", "Pass Beam pipeline options so generate_statistics_from_tfrecord runs on Dataflow", "Use Cloud Functions"], a: 2, why: "TFDV is built on Apache Beam and scales out on Dataflow." },
+  { q: "Serving computes a feature with different code from training, so the same example gets different values. TFDV summary statistics look identical. What's this, and the fix?", opts: ["Feature skew; share one transformation for training and serving (for example TensorFlow Transform)", "Schema skew; add an environment", "Drift; lower the threshold", "Concept drift; retrain daily"], a: 0, why: "Feature skew is per-example and can hide in matching aggregate statistics; a shared transform removes the cause." }
 ];
 
 const scenarios = [
@@ -387,7 +490,19 @@ const cheat = [
   ["Managed datasets", "Agent Platform datasets for AutoML and labelled data"],
   ["Quasi-identifiers", "Fields that identify people in combination"],
   ["Tokenization / format-preserving encryption", "Reversible de-identification"],
-  ["Active learning", "Label the most informative examples first"]
+  ["Active learning", "Label the most informative examples first"],
+  ["tfdv.generate_statistics_from_csv / _tfrecord / _dataframe", "Compute dataset statistics; Beam options run it on Dataflow"],
+  ["tfdv.infer_schema", "Draft schema from statistics: types, presence, domains"],
+  ["tfdv.validate_statistics", "Check new statistics against the schema; returns anomalies"],
+  ["tfdv.visualize_statistics", "Facets Overview; compare two datasets side by side"],
+  ["skew_comparator", "Training vs serving; pass serving_statistics"],
+  ["drift_comparator", "Consecutive spans; pass previous_statistics"],
+  ["infinity_norm (L-infinity)", "Largest change in any category's share; categorical features"],
+  ["jensen_shannon_divergence", "Distance between histograms; numeric features"],
+  ["Schema environments", "Features allowed only in TRAINING or SERVING (e.g. the label)"],
+  ["min_domain_mass", "Share of values that must be in the domain; tolerates a few new values"],
+  ["Schema / distribution / feature skew", "Schema mismatch / different distributions / different values for the same example"],
+  ["StatisticsGen, SchemaGen, ExampleValidator", "TFX components that run TFDV in a pipeline"]
 ];
 
 const cards = [
@@ -407,10 +522,17 @@ const cards = [
   ["Compare runs' parameters and metrics", "Experiments"],
   ["Loss curves and profiling", "Agent Platform TensorBoard"],
   ["Many tiny training files", "Shard into TFRecord/Parquet"],
-  ["Is dropping the name column enough?", "No: quasi-identifiers and free text"]
+  ["Is dropping the name column enough?", "No: quasi-identifiers and free text"],
+  ["TFDV workflow", "Statistics, infer schema, validate, fix data or schema"],
+  ["Skew vs drift in TFDV", "Training vs serving / one span vs the previous"],
+  ["Categorical distance in TFDV", "L-infinity"],
+  ["Numeric distance in TFDV", "Jensen-Shannon divergence"],
+  ["Label missing at serving reported as anomaly", "Schema environments"],
+  ["Skew TFDV statistics can't see", "Feature skew (per-example)"]
 ];
 
 const examGotchas = [
+  { p: "A model-side fix for a data-side problem", looks: "Retraining, a bigger model or endpoint monitoring all sound like they improve quality.", wrong: "When the stem says new data has missing fields, unexpected values or a changed schema, none of these stop bad data reaching training. Retraining just learns the broken data.", check: "Bad or changed input data before training points to data validation: TFDV against a curated schema, or ExampleValidator in a TFX pipeline." },
   { p: "Right tool, wrong scale", looks: "pandas in a notebook, or a single large VM, is a familiar and quick way to transform data.", wrong: "It can't handle terabytes or a live stream. The reverse also appears: a Dataflow pipeline offered for a few megabytes that fit in memory, which adds cost and code for nothing.", check: "Look for the data size and whether the stem says streaming, batch or both. Large or streaming data with one codebase points to Dataflow; small exploratory data points to a notebook." },
   { p: "Greenfield answer to a migration question", looks: "Dataflow is the modern, serverless choice for batch and streaming pipelines.", wrong: "When the team already has hundreds of Spark jobs, rewriting them in Apache Beam adds months of work that the stem never asked for.", check: "Words like 'existing Spark code', 'lift and shift' or 'minimal changes' point to Dataproc or Serverless for Apache Spark." },
   { p: "A real control matched to the wrong threat", looks: "CMEK (customer-managed encryption keys), IAM and VPC Service Controls all sound protective.", wrong: "Each solves a different problem. CMEK controls who holds the keys but authorized readers still see plaintext; IAM decides who can read but doesn't stop an authorized user copying data out; VPC Service Controls stops exfiltration but doesn't mask a column.", check: "Name the threat first: users seeing PII (Sensitive Data Protection or masking), data leaving the organization (VPC Service Controls), key ownership (CMEK)." },
@@ -435,7 +557,9 @@ const drill = [
   { s: "A notebook calls a third-party API, and the key must not be visible to anyone who opens the notebook.", o: "Store the key in Secret Manager and let the notebook's service account read it at run time.", ok: true, why: "The secret stays out of the code and access is controlled by IAM." },
   { s: "Auditors need every action on personal Workbench instances attributed to the data scientist who ran it.", o: "Run all instances as one shared service account with the Editor role.", ok: false, why: "A shared identity hides who acted and grants too much. Single-user access with end-user credentials makes actions attributable." },
   { s: "An auditor asks which dataset version and pipeline run produced the model that is serving now.", o: "Compare runs in the Experiments table.", ok: false, why: "Experiments compares parameters and metrics. Lineage from data to model lives in ML Metadata, linked from Model Registry and the pipeline run." },
-  { s: "Find out why training loss stopped improving at epoch 12 in one run.", o: "Open the run in Agent Platform TensorBoard and inspect its loss curves and profile.", ok: true, why: "TensorBoard is the tool for training curves and performance profiles." }
+  { s: "Find out why training loss stopped improving at epoch 12 in one run.", o: "Open the run in Agent Platform TensorBoard and inspect its loss curves and profile.", ok: true, why: "TensorBoard is the tool for training curves and performance profiles." },
+  { s: "A valid new product category started appearing and the TFDV check now fails every run.", o: "Add the category to the schema domain, review the change and commit the updated schema.", ok: true, why: "The data is correct; the schema was out of date. Updating it deliberately keeps validation meaningful." },
+  { s: "Detect that the share of each device_type value at serving has moved away from training.", o: "Set a drift_comparator on device_type and validate with previous_statistics.", ok: false, why: "Training vs serving is skew: set skew_comparator and pass serving_statistics. Drift compares consecutive spans." }
 ];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -505,6 +629,28 @@ if (pk) picks.forEach(([q, t, w, n]) => {
 const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) && v >= 0 ? v : d; };
 const pct = x => isFinite(x) ? (100 * x).toFixed(1) + "%" : "n/a";
 function wire(list) { list.forEach(([ids, f]) => { ids.forEach(id => { $(id).addEventListener("input", f); $(id).addEventListener("change", f); }); f(); }); }
+function vparse(id) { const m = {}; $(id).value.split("\n").map(l => l.trim().split(/\s+/)).forEach(p => { if (p.length >= 2 && isFinite(parseFloat(p[1])) && parseFloat(p[1]) >= 0) m[p[0]] = (m[p[0]] || 0) + parseFloat(p[1]); });
+  const s = Object.values(m).reduce((a, b) => a + b, 0); if (s > 0) for (const k in m) m[k] /= s; return m; }
+function validate() {
+  const B = vparse("vB"), S = vparse("vS");
+  if (!Object.keys(B).length || !Object.keys(S).length) { $("vOut").textContent = "Enter at least one line like: card 0.6 in both boxes."; return; }
+  const T = Math.min(1, num("vT", 0.1)), M = Math.min(1, num("vM", 1)), P = Math.min(1, num("vP", 1)), O = Math.min(1, num("vO", 1));
+  const keys = [...new Set([...Object.keys(B), ...Object.keys(S)])];
+  let linf = 0, worst = "";
+  keys.forEach(k => { const d = Math.abs((B[k] || 0) - (S[k] || 0)); if (d > linf) { linf = d; worst = k; } });
+  const unknown = Object.keys(S).filter(k => !(k in B)), inDomain = Object.keys(S).filter(k => k in B).reduce((a, k) => a + S[k], 0);
+  const L = ["Value     train   serving  difference"];
+  keys.forEach(k => L.push(k.padEnd(9) + " " + ((B[k] || 0).toFixed(2)).padEnd(7) + " " + ((S[k] || 0).toFixed(2)).padEnd(8) + " " + Math.abs((B[k] || 0) - (S[k] || 0)).toFixed(2) + (k in B ? "" : "   not in domain")));
+  const an = [];
+  if (O < P) an.push("MISSING VALUES: present in " + (100 * O).toFixed(0) + "% of examples, schema requires " + (100 * P).toFixed(0) + "%.\n  Fix the upstream data, or lower min_fraction if missing values are legitimate.");
+  if (unknown.length && inDomain < M - 1e-9) an.push("UNEXPECTED STRING VALUES: " + unknown.join(", ") + " (" + (100 * (1 - inDomain)).toFixed(0) + "% of values outside the domain; min_domain_mass " + M + ").\n  If valid, add to the domain: tfdv.get_domain(schema, ...).value.append(...). If not, fix the source.");
+  if (linf > T) an.push("HIGH L-INFINITY DISTANCE: " + linf.toFixed(2) + " (largest change: " + worst + ") exceeds the skew threshold " + T + ".\n  Investigate the serving pipeline and population before retraining.");
+  L.push("", "In-domain share at serving: " + inDomain.toFixed(2) + "   L-infinity distance: " + linf.toFixed(2) + " (value " + worst + ")", "");
+  L.push(an.length ? "Anomalies (" + an.length + "):\n" + an.map((a, i) => (i + 1) + ". " + a).join("\n") : "No anomalies: the run would continue.");
+  $("vOut").textContent = L.join("\n");
+}
+["vB", "vS", "vT", "vM", "vP", "vO"].forEach(id => { $(id).addEventListener("input", validate); $(id).addEventListener("change", validate); });
+validate();
 </script>
 </body>
 </html>

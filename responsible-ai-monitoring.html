@@ -303,7 +303,7 @@ model_bias = DetectModelBiasOp(
 <p>You can enable both on the same job. If a question says "detect training-serving skew", any configuration without the training data can't do it, however good its metrics are.</p>
 
 <h3>Distance metrics: which one for which feature type</h3>
-<p>Model Monitoring turns each feature into a distribution and compares the latest distribution with the baseline using a distance score. In v1 this is done with TensorFlow Data Validation (TFDV):</p>
+<p>Model Monitoring turns each feature into a distribution and compares the latest distribution with the baseline using a distance score. In v1 this is done with TensorFlow Data Validation (TFDV; the library itself, including schemas and comparators, is covered in <a href="data-notebooks-experiments.html#tfdv">Data, notebooks and experiments</a>):</p>
 <ul>
   <li><strong>Categorical features</strong> (country, plan, device): the distribution is the share of rows with each value.</li>
   <li><strong>Numerical features</strong> (spend, age, latency): the value range is cut into equal-width bins, and the distribution is the share of rows in each bin.</li>

@@ -134,7 +134,7 @@ compiler.Compiler().compile(pipeline, "pipeline.yaml")
 <table>
   <tr><th>Component</th><th>Job</th></tr>
   <tr><td>ExampleGen</td><td>Ingest and split data</td></tr>
-  <tr><td>StatisticsGen, SchemaGen, <strong>ExampleValidator</strong></td><td>Data statistics, an inferred schema, and anomaly detection (TensorFlow Data Validation, TFDV)</td></tr>
+  <tr><td>StatisticsGen, SchemaGen, <strong>ExampleValidator</strong></td><td>Data statistics, an inferred schema, and anomaly detection (TensorFlow Data Validation, TFDV; see <a href="data-notebooks-experiments.html#tfdv">the TFDV section</a>)</td></tr>
   <tr><td><strong>Transform</strong></td><td>TensorFlow Transform: full-pass preprocessing (vocabularies, normalization) exported <em>into the serving graph</em>, so serving applies identical transforms</td></tr>
   <tr><td>Trainer, Tuner</td><td>Train and tune</td></tr>
   <tr><td><strong>Evaluator</strong></td><td>TensorFlow Model Analysis: metrics overall and by slice; "blesses" the model only if it beats thresholds or the current model</td></tr>
