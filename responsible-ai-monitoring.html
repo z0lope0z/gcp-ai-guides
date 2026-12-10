@@ -91,7 +91,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (35 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (40 questions)</a></li>
   </ol>
 </nav>
 
@@ -169,7 +169,7 @@ WitWidget(config, height=800)</code></pre>
 <table>
   <tr><th>Stage</th><th>Examples</th><th>Needs retraining?</th></tr>
   <tr><td>Pre-processing (data)</td><td>Collect more data for a group, reweight or resample, fix biased labels, remove proxies</td><td>Yes</td></tr>
-  <tr><td>In-processing (training)</td><td>Fairness constraints or regularization in the loss (for example MinDiff in TensorFlow Model Remediation)</td><td>Yes</td></tr>
+  <tr><td>In-processing (training)</td><td>Fairness constraints or regularization in the loss: MinDiff and counterfactual logit pairing in TensorFlow Model Remediation (<a href="#remediation">section 2</a>)</td><td>Yes</td></tr>
   <tr><td>Post-processing (decisions)</td><td>Adjust classification thresholds overall or per group on the existing model's scores</td><td>No</td></tr>
 </table>
 <div class="warn">Group-specific thresholds use the sensitive attribute at decision time, which some laws and policies restrict (for example in hiring and lending). Know the technique, and expect real deployments to need legal and policy review.</div>
@@ -270,6 +270,66 @@ model_bias = DetectModelBiasOp(
     <label>Slice 2 true negatives<input id="b2tn" type="number" min="0" value="50"></label>
   </div>
   <div class="outbox mono" id="biasOut"></div>
+</div>
+
+<h3 id="remediation">Fixing model bias in training: MinDiff and counterfactual logit pairing</h3>
+<p>Once a bias check finds a problem, one option is to retrain with an extra loss term that penalizes the unfair behaviour. Google's open-source <strong>TensorFlow Model Remediation</strong> library has two such techniques. Both wrap an existing Keras model, add a penalty to the normal task loss, and are controlled by a <code>loss_weight</code>:</p>
+<pre><code>total loss = task loss + loss_weight × remediation loss</code></pre>
+<table>
+  <tr><th></th><th>MinDiff</th><th>Counterfactual logit pairing (CLP)</th></tr>
+  <tr><td>Fairness idea</td><td><strong>Group</strong> fairness: two groups should get similar score distributions</td><td><strong>Counterfactual</strong> (individual) fairness: changing only an identity term shouldn't change the prediction</td></tr>
+  <tr><td>Penalizes</td><td>The difference between the distribution of scores for group A and group B</td><td>The difference between the logits for an example and its counterfactual copy</td></tr>
+  <tr><td>Typical problem</td><td>Non-toxic comments that mention an identity group get flagged more often: a <strong>false positive rate gap</strong></td><td>"I am a gay man" is flagged but "I am a straight man" isn't: the <strong>term itself</strong> moves the score</td></tr>
+  <tr><td>Data it needs</td><td>Two extra sets of examples, one per group, usually with the <em>same label</em> (for example only true negatives, to target false positives)</td><td>Pairs of an original and a counterfactual where the sensitive term is swapped or removed</td></tr>
+  <tr><td>Default loss</td><td>Maximum mean discrepancy (<code>MMDLoss</code>); also <code>AbsoluteCorrelationLoss</code></td><td>Pairwise mean squared error (<code>PairwiseMSELoss</code>); also absolute-difference and cosine variants</td></tr>
+  <tr><td>Check success with</td><td>Error-rate gaps per slice (false positive or false negative rate) in Fairness Indicators</td><td><strong>Flip rate / flip count</strong>: how often the prediction crosses the threshold when only the term changes</td></tr>
+  <tr><td>Main blind spot</td><td>Only the groups and label you chose; needs enough examples per group</td><td>Only explicit, swappable terms (mostly text); misses proxies like postcode; doesn't equalize group error rates</td></tr>
+</table>
+<p>A <strong>logit</strong> is the model's raw score before the sigmoid or softmax. Pairing logits, not final labels, gives a smooth penalty that gradient descent can reduce.</p>
+<pre><code>from tensorflow_model_remediation import min_diff, counterfactual
+
+# MinDiff: original data plus examples from each group (here: true negatives only)
+packed = min_diff.keras.utils.pack_min_diff_data(
+    original_dataset=train_ds,
+    sensitive_group_dataset=identity_negatives_ds,
+    nonsensitive_group_dataset=other_negatives_ds)
+model = min_diff.keras.MinDiffModel(original_model, loss=min_diff.losses.MMDLoss(), loss_weight=1.5)
+
+# CLP: generate counterfactuals by removing or swapping sensitive terms
+cf_ds = counterfactual.keras.utils.build_counterfactual_data(
+    original_input=train_ds, sensitive_terms_to_remove=["gay", "straight", "muslim", "christian"])
+packed = counterfactual.keras.utils.pack_counterfactual_data(train_ds, cf_ds)
+model = counterfactual.keras.CounterfactualModel(
+    original_model, loss=counterfactual.losses.PairwiseMSELoss(), loss_weight=1.0)
+
+model.compile(optimizer="adam", loss="binary_crossentropy", metrics=["accuracy"])
+model.fit(packed, epochs=5)</code></pre>
+<div class="mn"><strong>Memory hook.</strong> <em>MinDiff = mind the gap between groups</em> (distributions, error rates). <em>CLP = pair the twins</em> (an example and its counterfactual copy get the same logit).</div>
+<div class="warn"><strong>Exam traps.</strong> (1) "Counterfactual" means two different things on this page. The What-If Tool's <em>nearest counterfactual</em> is an <strong>explanation</strong>: it finds the closest real datapoint with a different prediction and changes nothing. CLP is a <strong>training fix</strong> that changes the model. (2) Both techniques need retraining. If the stem says the model can't be retrained, look at post-processing such as per-group thresholds. (3) Neither technique needs the sensitive attribute at serving time; per-group thresholds do. (4) Too high a <code>loss_weight</code> can hurt overall accuracy, so evaluate quality and fairness together, overall and per slice. (5) Removing the sensitive column from the features isn't the same fix: proxies keep the signal, and you lose the ability to measure the gap.</div>
+<table>
+  <tr><th>Situation</th><th>Fits best</th></tr>
+  <tr><td>False positive (or false negative) rate is much higher for one group</td><td>MinDiff on examples with the relevant label from each group</td></tr>
+  <tr><td>Swapping one identity word flips the prediction</td><td>Counterfactual logit pairing</td></tr>
+  <tr><td>A group is under-represented or mislabelled in the data</td><td>Pre-processing: collect, reweight or relabel data</td></tr>
+  <tr><td>No retraining allowed; need a quick change to decisions</td><td>Post-processing: thresholds, with policy review</td></tr>
+  <tr><td>Need to find out whether there's a problem at all</td><td>Detection first: the bias components above, Fairness Indicators, or the What-If Tool</td></tr>
+</table>
+
+<h3>Before-and-after remediation check</h3>
+<p>Enter results from a counterfactual test set (pairs that differ only in an identity term) and per-group false positive rates, before and after retraining. The defaults show a common outcome of counterfactual logit pairing: flips drop sharply while the group false positive rate gap barely moves.</p>
+<div class="card">
+  <div class="tool">
+    <label>Counterfactual pairs tested<input id="rN" type="number" min="1" value="2000"></label>
+    <label>Overall accuracy before (%)<input id="rA0" type="number" min="0" max="100" step="0.1" value="91.0"></label>
+    <label>Pairs whose prediction flipped, before<input id="rF0" type="number" min="0" value="180"></label>
+    <label>Pairs whose prediction flipped, after<input id="rF1" type="number" min="0" value="40"></label>
+    <label>False positive rate, group A before (%)<input id="rGa0" type="number" min="0" max="100" step="0.1" value="12"></label>
+    <label>False positive rate, group B before (%)<input id="rGb0" type="number" min="0" max="100" step="0.1" value="4"></label>
+    <label>False positive rate, group A after (%)<input id="rGa1" type="number" min="0" max="100" step="0.1" value="11"></label>
+    <label>False positive rate, group B after (%)<input id="rGb1" type="number" min="0" max="100" step="0.1" value="4.5"></label>
+    <label>Overall accuracy after (%)<input id="rA1" type="number" min="0" max="100" step="0.1" value="90.4"></label>
+  </div>
+  <div class="outbox mono" id="remOut"></div>
 </div>
 
 <!-- ============================================================ -->
@@ -501,10 +561,11 @@ details.smp .smp-read { margin:0 14px 12px; }
 <li><strong>VPC Service Controls, not IAM alone, stop exfiltration.</strong></li>
 <li><strong>Least-privilege identities per agent tool.</strong></li>
 <li><strong>Monitor operations too</strong>: latency, errors, cost, quota.</li>
+<li><strong>MinDiff closes group gaps; CLP pairs term-swapped twins</strong>; both need retraining, neither needs the sensitive attribute at serving.</li>
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (35 questions)</h2>
+<h2 id="quiz">12. Practice quiz (40 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -554,7 +615,8 @@ const traps = [
   "<strong>Model Armor for prompt attacks and sensitive data</strong>; regex for simple fixed patterns.",
   "<strong>VPC Service Controls, not IAM alone, stop exfiltration.</strong>",
   "<strong>Least-privilege identities per agent tool.</strong>",
-  "<strong>Monitor operations too</strong>: latency, errors, cost, quota."
+  "<strong>Monitor operations too</strong>: latency, errors, cost, quota.",
+  "<strong>MinDiff closes group gaps; CLP pairs term-swapped twins</strong>; both need retraining, neither needs the sensitive attribute at serving."
 ];
 
 const questions = [
@@ -592,7 +654,12 @@ const questions = [
   { q: "In the What-If Tool's Performance & Fairness tab, what does a cost ratio of 0.25 mean?", opts: ["A false negative is four times as costly as a false positive", "A false positive is four times as costly as a false negative", "The threshold is set to 0.25", "Only 25% of data is evaluated"], a: 0, why: "Cost ratio is the cost of a false positive divided by the cost of a false negative; 0.25 favours catching positives." },
   { q: "Before looking at predictions, you want to see whether some groups are under-represented in the dataset you've loaded into the What-If Tool. Where do you look?", opts: ["The datapoint editor", "Partial dependence plots", "The threshold slider", "The Features tab (Facets Overview)"], a: 3, why: "The Features tab shows each feature's distribution, so imbalance in group sizes is visible." },
   { q: "A medical screening model should rarely miss a real case, and follow-up tests filter out false alarms. How should you set the What-If Tool's cost ratio before optimizing the threshold?", opts: ["Exactly 1", "Below 1, because false negatives cost more than false positives", "Above 1, because false positives cost more", "The cost ratio doesn't affect thresholds"], a: 1, why: "A cost ratio below 1 makes false negatives relatively expensive, which lowers the optimized threshold." },
-  { q: "What does Difference in Positive Proportions in Predicted Labels (DPPPL) measure?", opts: ["Whether training labels are skewed between slices", "Whether the model predicts the positive outcome more often for one slice", "The latency difference between two endpoints", "Feature attribution drift"], a: 1, why: "DPPPL is the model-side mirror of DPPTL: predicted positive rate per slice, compared." }
+  { q: "What does Difference in Positive Proportions in Predicted Labels (DPPPL) measure?", opts: ["Whether training labels are skewed between slices", "Whether the model predicts the positive outcome more often for one slice", "The latency difference between two endpoints", "Feature attribution drift"], a: 1, why: "DPPPL is the model-side mirror of DPPTL: predicted positive rate per slice, compared." },
+  { q: "A comment classifier flags non-toxic comments that mention a religious group far more often than other non-toxic comments. The team can retrain. Which technique most directly targets this gap?", opts: ["Counterfactual logit pairing", "MinDiff, using non-toxic examples from each group", "The What-If Tool's nearest counterfactual", "Removing the religion terms from the vocabulary"], a: 1, why: "The problem is a false positive rate gap between groups; MinDiff penalizes differences in score distributions between groups on same-label examples." },
+  { q: "Swapping one identity word in otherwise identical sentences changes a classifier's prediction. Which technique trains the model to give such pairs the same score?", opts: ["Per-group thresholds", "MinDiff", "Feature attributions", "Counterfactual logit pairing"], a: 3, why: "CLP adds a loss on the difference between the logits of an example and its counterfactual copy." },
+  { q: "Which metric shows whether counterfactual logit pairing worked?", opts: ["Flip rate on pairs that differ only in the sensitive term", "Jensen-Shannon divergence", "ROUGE-L", "Difference in Population Size"], a: 0, why: "Flip rate (or flip count) measures how often the prediction changes when only the term changes." },
+  { q: "After adding MinDiff with a high loss_weight, the group gap closes but overall accuracy drops sharply. What's the sensible next step?", opts: ["Remove the sensitive groups from the data", "Ship it; fairness always costs accuracy", "Lower the loss_weight and re-evaluate quality and fairness per slice", "Switch to the What-If Tool"], a: 2, why: "loss_weight trades the remediation penalty against the task loss; tune it and evaluate both." },
+  { q: "What's true of both MinDiff and counterfactual logit pairing?", opts: ["They need the sensitive attribute at serving time", "They change model behaviour through retraining with an extra loss term", "They work without retraining", "They only explain predictions"], a: 1, why: "Both are in-processing techniques in TensorFlow Model Remediation that add a penalty to the training loss." }
 ];
 
 const scenarios = [
@@ -663,7 +730,13 @@ const cheat = [
   ["Accuracy / Recall / Specificity Difference", "Model bias metrics comparing slice 1 with slice 2"],
   ["Difference in Ratio of Error Types", "fn/fp for slice 1 minus fn/fp for slice 2"],
   ["ModelEvaluationClassificationOp slicing_specs", "Performance metrics per slice, not bias metrics"],
-  ["TFMA / Fairness Indicators", "Open-source sliced and fairness metrics; custom component on Agent Platform"]
+  ["TFMA / Fairness Indicators", "Open-source sliced and fairness metrics; custom component on Agent Platform"],
+  ["TensorFlow Model Remediation", "Open-source library: MinDiff and counterfactual logit pairing"],
+  ["MinDiff", "Penalize score-distribution gap between two groups; target FPR/FNR gaps; MMD loss"],
+  ["Counterfactual logit pairing (CLP)", "Penalize logit difference between an example and its term-swapped copy"],
+  ["Flip rate / flip count", "How often the prediction changes when only the sensitive term changes"],
+  ["loss_weight", "Strength of the remediation penalty; too high hurts accuracy"],
+  ["Counterfactual fairness", "Same prediction when only the sensitive attribute changes"]
 ];
 
 const cards = [
@@ -701,10 +774,16 @@ const cards = [
   ["Skew needs…", "The original training data"],
   ["No training data: what can you monitor?", "Prediction drift"],
   ["Why not KL divergence?", "Asymmetric, unbounded, infinite on empty bins"],
-  ["v1 default alert threshold", "0.3 for every feature"]
+  ["v1 default alert threshold", "0.3 for every feature"],
+  ["Group FPR gap, can retrain", "MinDiff (same-label examples per group)"],
+  ["Identity word swap flips prediction", "Counterfactual logit pairing"],
+  ["CLP success metric", "Flip rate / flip count"],
+  ["WIT nearest counterfactual vs CLP", "Explanation vs training fix"],
+  ["MinDiff default loss", "Maximum mean discrepancy (MMD)"]
 ];
 
 const examGotchas = [
+  { p: "The wrong kind of \"counterfactual\"", looks: "Both the What-If Tool's nearest counterfactual and counterfactual logit pairing talk about counterfactuals and fairness.", wrong: "The nearest counterfactual explains one prediction and changes nothing. CLP retrains the model so term-swapped pairs score the same.", check: "Does the stem want to understand a prediction (explanation tool) or change the model's behaviour (a remediation technique, with retraining)?" },
   { p: "Right tool, wrong stage", looks: "It names a real fairness or monitoring tool.", wrong: "It runs at the wrong point: a data check where predictions are needed, a model check where the question asks about the training data, or a launch-time check where production monitoring is needed.", check: "Ask when the problem appears (before training, after prediction, in production) and whether the option runs there." },
   { p: "Half the requirement", looks: "Everything it does is correct.", wrong: "The question asked for two things (for example detect and alert, or online and batch) and the option covers one.", check: "List every requirement in the stem and tick each one off against the option." },
   { p: "Swapped pair", looks: "It uses exactly the right vocabulary.", wrong: "Two correct items are attached to the wrong things: L-infinity and Jensen-Shannon swapped between feature types, or skew and drift baselines swapped.", check: "Re-derive the pairing: categorical takes L-infinity, numerical takes JS divergence; skew compares with training data, drift with past production." },
@@ -726,7 +805,9 @@ const drill = [
   { s: "Block prompt injection in a Gemini app that calls internal tools.", o: "Raise the Gemini safety filter thresholds to block more content.", ok: false, why: "Safety filters target harmful content categories. Model Armor screens for injection and jailbreaks." },
   { s: "See which features a boosted-tree model relied on for each prediction.", o: "Enable Explainable AI with Sampled Shapley.", ok: true, why: "Sampled Shapley works for non-differentiable models such as trees." },
   { s: "Alert when fraud recall falls over months even though input distributions look stable.", o: "Lower the skew and drift thresholds.", ok: false, why: "Stable inputs with falling recall is concept drift; it needs ground-truth performance tracking." },
-  { s: "In the What-If Tool, find which features would need to change to flip one applicant's prediction.", o: "Use the nearest counterfactual in the datapoint editor.", ok: true, why: "The nearest counterfactual is the closest datapoint with a different prediction, with differing features highlighted." }
+  { s: "In the What-If Tool, find which features would need to change to flip one applicant's prediction.", o: "Use the nearest counterfactual in the datapoint editor.", ok: true, why: "The nearest counterfactual is the closest datapoint with a different prediction, with differing features highlighted." },
+  { s: "Retraining is allowed, and the false negative rate is much higher for one group.", o: "Use the What-If Tool's nearest counterfactual to fix the model.", ok: false, why: "The nearest counterfactual only explains single predictions. A group error-rate gap with retraining allowed points to MinDiff on positive examples from each group." },
+  { s: "A sentiment model scores 'my wife cooked' and 'my husband cooked' differently, and it can be retrained.", o: "Retrain with counterfactual logit pairing on term-swapped pairs and track the flip rate.", ok: true, why: "The prediction depends on a swappable term, which is exactly what CLP penalizes." }
 ];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -845,6 +926,26 @@ function distCalc() {
     "KL changes with direction and becomes infinite when the baseline has an empty bin.";
 }
 wire([[["dBase", "dLate", "dThr"], distCalc]]);
+function remCalc() {
+  const n = Math.max(1, num("rN", 1)), f0 = Math.min(n, num("rF0", 0)), f1 = Math.min(n, num("rF1", 0));
+  const a0 = num("rA0", 0), a1 = num("rA1", 0);
+  const g0 = num("rGa0", 0) - num("rGb0", 0), g1 = num("rGa1", 0) - num("rGb1", 0);
+  const fr0 = f0 / n, fr1 = f1 / n;
+  const sg = v => (v >= 0 ? "+" : "") + v.toFixed(1);
+  const L = [
+    "                          before    after",
+    "Flip rate (CLP target)    " + pct(fr0).padEnd(10) + pct(fr1),
+    "FPR gap A - B (MinDiff)   " + (sg(g0) + " pts").padEnd(10) + sg(g1) + " pts",
+    "Overall accuracy          " + (a0.toFixed(1) + "%").padEnd(10) + a1.toFixed(1) + "%",
+    ""
+  ];
+  const flipBetter = fr1 < fr0 * 0.7, gapBetter = Math.abs(g1) < Math.abs(g0) * 0.7, accDrop = a0 - a1;
+  L.push(flipBetter ? "Flip rate fell sharply: the model reacts much less to the identity term itself." : "Flip rate barely moved: if swapping a term flips predictions, counterfactual logit pairing targets that directly.");
+  L.push(gapBetter ? "The false positive rate gap narrowed substantially." : "The false positive rate gap is still large: counterfactual fairness doesn't guarantee equal group error rates. MinDiff on each group's negatives targets this gap.");
+  L.push(accDrop > 2 ? "Accuracy dropped " + accDrop.toFixed(1) + " points: try a lower loss_weight and compare again." : "Accuracy cost is small (" + accDrop.toFixed(1) + " points).");
+  $("remOut").textContent = L.join("\n");
+}
+wire([[["rN", "rA0", "rF0", "rF1", "rGa0", "rGb0", "rGa1", "rGb1", "rA1"], remCalc]]);
 </script>
 </body>
 </html>
