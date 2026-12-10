@@ -155,7 +155,7 @@ SELECT * FROM ML.EXPLAIN_PREDICT(MODEL `shop.churn_model`,    -- per-row attribu
   <tr><td><code>ML.EVALUATE</code></td><td>Metrics on the held-out split (or a table you pass)</td></tr>
   <tr><td><code>ML.PREDICT</code></td><td>Batch prediction over a query</td></tr>
   <tr><td><code>ML.FORECAST</code>, <code>ML.EXPLAIN_FORECAST</code></td><td>Future values with prediction intervals; trend/seasonality decomposition</td></tr>
-  <tr><td><code>ML.EXPLAIN_PREDICT</code>, <code>ML.GLOBAL_EXPLAIN</code>, <code>ML.FEATURE_IMPORTANCE</code></td><td>Local and global explanations (feature importance for tree models)</td></tr>
+  <tr><td><code>ML.EXPLAIN_PREDICT</code>, <code>ML.GLOBAL_EXPLAIN</code>, <code>ML.FEATURE_IMPORTANCE</code></td><td>Local and global explanations (feature importance for tree models); see <a href="responsible-ai-monitoring.html#interpret">the interpretability map</a></td></tr>
   <tr><td><code>ML.CONFUSION_MATRIX</code>, <code>ML.ROC_CURVE</code></td><td>Choose a classification threshold</td></tr>
   <tr><td><code>ML.DETECT_ANOMALIES</code></td><td>Anomalies from ARIMA_PLUS, k-means, PCA or autoencoder models</td></tr>
   <tr><td><code>ML.FEATURE_CROSS</code>, <code>ML.BUCKETIZE</code>, <code>ML.ONE_HOT_ENCODER</code>, <code>ML.IMPUTER</code></td><td>Feature engineering, ideally inside <code>TRANSFORM</code></td></tr>
