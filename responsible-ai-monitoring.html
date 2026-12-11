@@ -69,6 +69,12 @@
   .warn-inline { color:var(--red); }
   .topnav { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; font-size:0.92em; margin:0 0 8px; }
   .pager { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:40px; padding-top:16px; border-top:1px solid #3e3c58; }
+  details.gal { background:var(--panel); border:1px solid #3e3c58; border-radius:10px; margin:10px 0; }
+  details.gal > summary { cursor:pointer; padding:12px 16px; display:flex; gap:12px; flex-wrap:wrap; align-items:baseline; }
+  details.gal[open] > summary { border-bottom:1px solid #3e3c58; }
+  details.gal .gwhat { color:var(--muted); font-size:.92em; }
+  details.gal .fig { padding:12px 14px 4px; overflow-x:auto; }
+  details.gal .gnote { margin:6px 16px 14px; }
 </style>
 </head>
 <body>
@@ -384,6 +390,52 @@ model.batch_predict(job_display_name="churn-explain", gcs_source="gs://my-bucket
   <tr><td>Which words drove a text classifier or LLM output</td><td>Token salience in LIT (gradients, Integrated Gradients, LIME)</td><td>Raw attention weights</td></tr>
 </table>
 <div class="warn"><strong>Exam traps.</strong> (1) Integrated Gradients and XRAI need gradients, so they don't work for tree models; Sampled Shapley does. (2) A local explanation describes one prediction, not the model. (3) Attributions are relative to a baseline: change the baseline and the numbers change. (4) Correlated features split credit in Shapley and permutation importance, so two strong but correlated features can each look weak. (5) Explanations show what the model relies on, not what causes the outcome in the real world. (6) A dominant feature in an explanation is a classic sign of label leakage.</div>
+
+<h3 id="gallery">What the tools look like (click to open)</h3>
+<p>Each panel opens an illustration redrawn to match the tool's layout and default visual style, so you can recognise the screen or plot in a question. The values are invented, and these are illustrations, not screenshots. Follow the links to the official live demos and docs for the real thing.</p>
+<p><button class="alt" type="button" id="galOpen">Open all</button><button class="alt" type="button" id="galClose">Close all</button></p>
+
+<h4>Explainable AI on Agent Platform</h4>
+<details class="gal" data-fig="xai"><summary><strong>Tabular feature attributions</strong><span class="gwhat">The explain() response for one prediction (Sampled Shapley)</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> the response gives a baseline output, the instance output, and one attribution per feature. Bars to the right push the prediction up and bars to the left push it down. The attributions add up to instance minus baseline (completeness), and the approximation error tells you whether to raise <code>path_count</code>. <a href="https://cloud.google.com/vertex-ai/docs/explainable-ai/overview">Explainable AI docs</a></p></details>
+<details class="gal" data-fig="examples"><summary><strong>Example-based explanations</strong><span class="gwhat">Nearest training examples for one input</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> the input (a dog on snow) is predicted "wolf". Its nearest neighbours in the model's embedding space are mostly wolves <em>on snow</em>, which reveals a shortcut: the model learned "snow". One neighbour labelled "cat" sits among dogs and wolves, a likely mislabelled training example. The distances are in embedding space. <a href="https://cloud.google.com/vertex-ai/docs/explainable-ai/example-based">Example-based explanations docs</a></p></details>
+
+<h4>Saliency and image attributions</h4>
+<details class="gal" data-fig="saliency"><summary><strong>Saliency maps: vanilla gradient vs SmoothGrad</strong><span class="gwhat">The same image, two gradient methods</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> vanilla gradients light up speckles all over the image, including the sky. SmoothGrad averages many noisy copies, so the map concentrates on the dog's head and body. Both are pixel-level; neither guarantees completeness. <a href="https://github.com/PAIR-code/saliency">PAIR saliency library</a></p></details>
+<details class="gal" data-fig="ig"><summary><strong>Integrated Gradients (pixel attributions)</strong><span class="gwhat">Agent Platform image explanation, pink/green colour scheme</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> green pixels support the predicted class and pink pixels count against it, as in Agent Platform's default pink/green scheme for Integrated Gradients. Showing only the strongest pixels makes the map easier to read. Pixel-level detail suits low-contrast images such as X-rays. <a href="https://cloud.google.com/vertex-ai/docs/explainable-ai/visualization-settings">Visualization settings</a></p></details>
+<details class="gal" data-fig="xrai"><summary><strong>XRAI (ranked regions)</strong><span class="gwhat">Region heat map and top-30% view</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> XRAI colours <em>regions</em>, not pixels. In the default viridis scheme, yellow is the most important region and dark purple the least. The top-30% view keeps only the highest-ranked regions, which is how XRAI is usually shown for natural photos. <a href="https://cloud.google.com/vertex-ai/docs/explainable-ai/overview">Explainable AI docs</a></p></details>
+<details class="gal" data-fig="gradcam"><summary><strong>Grad-CAM</strong><span class="gwhat">Class-specific coarse heat map from a CNN</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> the heat map is coarse because it comes from the last convolutional layer's small grid (shown as faint squares), upsampled. It's class-specific: asking "why <em>dog</em>?" highlights the animal, and asking "why <em>grass</em>?" highlights the ground. <a href="https://arxiv.org/abs/1610.02391">Grad-CAM paper</a></p></details>
+
+<h4>Interactive tools</h4>
+<details class="gal" data-fig="witperf"><summary><strong>What-If Tool: Performance &amp; Fairness tab</strong><span class="gwhat">Per-slice thresholds with a fairness strategy</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> you set the ground-truth feature, the cost ratio and a slice feature. Each slice gets its own threshold slider, ROC curve and confusion matrix. Choosing <em>Equal opportunity</em> makes WIT pick per-slice thresholds so the true positive rates match. The model isn't retrained; only the thresholds change. <a href="https://pair-code.github.io/what-if-tool/">What-If Tool and live demos</a></p></details>
+<details class="gal" data-fig="witedit"><summary><strong>What-If Tool: datapoint editor, nearest counterfactual and partial dependence</strong><span class="gwhat">Edit one datapoint and compare</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> editing a feature and re-running inference shows how the score changes for that one person. The nearest counterfactual is the most similar <em>real</em> datapoint with a different prediction, with the differing features highlighted. The partial dependence plot shows how the score moves as one feature is swept. <a href="https://pair-code.github.io/what-if-tool/">What-If Tool</a></p></details>
+<details class="gal" data-fig="lit,litseq"><summary><strong>Learning Interpretability Tool (LIT)</strong><span class="gwhat">Data table, embeddings, salience maps, predictions, sequence salience</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> the selected sentence ("not bad at all") is misclassified. The salience rows show each method weighting "not" and "bad" differently, and the methods often disagree. The embedding view shows where the example sits between the two classes. For LLMs, sequence salience shows which prompt tokens drove a chosen part of the output. <a href="https://pair-code.github.io/lit/">LIT and live demos</a></p></details>
+
+<h4>SHAP and global plots</h4>
+<details class="gal" data-fig="shapwf"><summary><strong>SHAP waterfall plot</strong><span class="gwhat">One prediction, built up from the baseline</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> start at the expected value E[f(X)] at the bottom, add each feature's push (pink right, blue left), and end at f(x) at the top. Small features are grouped into "other features". <a href="https://shap.readthedocs.io/">SHAP docs</a></p></details>
+<details class="gal" data-fig="shapbee"><summary><strong>SHAP summary (beeswarm) plot</strong><span class="gwhat">Global view: every row's SHAP values</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> features are sorted by mean |SHAP|. Each dot is one row; its position is the SHAP value and its colour is the feature value. High <code>support_tickets</code> (pink) pushes churn up; high <code>tenure</code> pushes it down. This is aggregated local explanation, the "hybrid" global technique.</p></details>
+<details class="gal" data-fig="shapdep"><summary><strong>SHAP dependence plot</strong><span class="gwhat">One feature's effect, coloured by an interacting feature</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> SHAP value for tenure against tenure itself. New customers get a large push toward churn, fading with time, and the colour (plan) shows the effect is stronger on the basic plan, which is an interaction.</p></details>
+<details class="gal" data-fig="pdpice"><summary><strong>Partial dependence with ICE curves</strong><span class="gwhat">Why a flat PDP can hide strong effects</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> thin lines are ICE curves (one per row) and the thick line is their average, the PDP. New customers respond positively to discounts and loyal customers negatively, so the PDP is almost flat even though the feature matters a lot. <a href="https://scikit-learn.org/stable/inspection.html">scikit-learn inspection docs</a></p></details>
+<details class="gal" data-fig="permgain"><summary><strong>Permutation importance vs tree gain importance</strong><span class="gwhat">Two global rankings of the same model</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> gain importance (from training) ranks a high-cardinality ID hash first, a known bias. Permutation importance on validation data, with error bars over repeats, shows the ID hash is useless. Prefer permutation importance on held-out data when the rankings disagree.</p></details>
+
+<h4>Concept-based explanations</h4>
+<details class="gal" data-fig="tcav"><summary><strong>TCAV scores</strong><span class="gwhat">Concept sensitivity per class, with significance</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> each bar is the share of a class's images whose score rises along the concept direction. The dashed line and band show random concepts (about 0.5). Only bars that are significant against the random runs (marked *) count. "Male" influencing "doctor" is the kind of finding an audit looks for. <a href="https://github.com/tensorflow/tcav">TCAV repository</a></p></details>
+<details class="gal" data-fig="ace"><summary><strong>Automatic concept-based explanations (ACE)</strong><span class="gwhat">Discovered concepts with example patches and scores</span></summary><div class="fig"></div>
+<p class="gnote"><strong>What to notice:</strong> nobody defined these concepts. ACE segmented images of the class, clustered the patches, and scored each cluster with TCAV. People then name the clusters ("wheels", "lettering") and flag suspicious ones, like a background texture ranking highly. <a href="https://github.com/amiratag/ACE">ACE repository</a></p></details>
 
 <h3>Shapley calculator: a three-feature toy model</h3>
 <p>The model is <code>f = w1·x1 + w2·x2 + w3·x3 + w12·x1·x2</code>. A feature that's "absent" takes its baseline value. The calculator computes exact Shapley values by averaging each feature's contribution over all six orders of adding features. Set <code>w12</code> above 0 to see an interaction split between x1 and x2.</p>
@@ -1329,6 +1381,238 @@ function shapCalc() {
 }
 wire([[["shW", "shI", "shX", "shB"], shapCalc]]);
 wire([[["rN", "rA0", "rF0", "rF1", "rGa0", "rGb0", "rGa1", "rGb1", "rA1"], remCalc]]);
+const GAL = (() => {
+  const C = { bg: "#17161f", panel: "#262537", panel2: "#2e2d42", line: "#3e3c58", text: "#ece9f5", muted: "#aeaac6", green: "#b5e08f", red: "#f5aab4", blue: "#a7c8f9", amber: "#f8d3a4", purple: "#d4bdf5", teal: "#a6e7d9" };
+  const SANS = "-apple-system,Segoe UI,Roboto,sans-serif", MONO = "ui-monospace,Menlo,monospace";
+  let uid = 0;
+  const rng = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const x2 = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const svg = (w, h, body, label) => `<svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px;display:block;margin:0 auto" role="img" aria-label="${x2(label)}">${body}</svg>`;
+  const T = (x, y, s, o = {}) => `<text x="${x}" y="${y}" fill="${o.c || C.text}" font-size="${o.fs || 11}"${o.a ? ` text-anchor="${o.a}"` : ""}${o.b ? ' font-weight="700"' : ""}${o.r ? ` transform="rotate(${o.r} ${x} ${y})"` : ""} font-family="${o.m ? MONO : SANS}">${x2(s)}</text>`;
+  const R = (x, y, w, h, f, o = {}) => `<rect x="${x}" y="${y}" width="${Math.max(0, w)}" height="${Math.max(0, h)}" fill="${f}"${o.rx != null ? ` rx="${o.rx}"` : ""}${o.s ? ` stroke="${o.s}" stroke-width="${o.sw || 1}"` : ""}${o.op != null ? ` opacity="${o.op}"` : ""}/>`;
+  const L = (a, b, c, d, col, w = 1, dash) => `<line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke="${col}" stroke-width="${w}"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`;
+  const O = (cx, cy, r, f, o = {}) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${f}"${o.s ? ` stroke="${o.s}" stroke-width="${o.sw || 1}"` : ""}${o.op != null ? ` opacity="${o.op}"` : ""}/>`;
+  const box = (x, y, w, h, title) => R(x, y, w, h, C.bg, { rx: 6, s: C.line }) + (title ? T(x + 10, y + 16, title, { fs: 10.5, c: C.green, b: true }) : "");
+  const win = (w, h, title, tabs, active) => {
+    let s = R(0.5, 0.5, w - 1, h - 1, C.panel, { rx: 8, s: C.line }) + R(0.5, 0.5, w - 1, 24, C.panel2, { rx: 8 }) + R(0.5, 14, w - 1, 11, C.panel2);
+    s += O(14, 13, 4, C.red) + O(26, 13, 4, C.amber) + O(38, 13, 4, C.green) + T(52, 17, title, { c: C.muted });
+    if (tabs) { let x = 12; tabs.forEach((tb, i) => { const wd = tb.length * 6.3 + 18; s += R(x, 31, wd, 20, i === active ? C.green : C.panel2, { rx: 4 }) + T(x + wd / 2, 45, tb, { a: "middle", fs: 10.5, c: i === active ? C.bg : C.text, b: i === active }); x += wd + 6; }); }
+    return s;
+  };
+  const mix = (a, b, t) => { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); const A = p(a), B = p(b); return "#" + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, "0")).join(""); };
+
+  const DOG = fur => `<ellipse cx="112" cy="96" rx="46" ry="21" fill="${fur}"/>` +
+    `<rect x="78" y="108" width="9" height="26" fill="${fur}"/><rect x="96" y="110" width="9" height="24" fill="${fur}"/><rect x="128" y="110" width="9" height="24" fill="${fur}"/><rect x="146" y="106" width="9" height="28" fill="${fur}"/>` +
+    `<path d="M156 88 Q176 70 172 58" stroke="${fur}" stroke-width="6" fill="none" stroke-linecap="round"/>` +
+    `<circle cx="64" cy="72" r="19" fill="${fur}"/><ellipse cx="48" cy="80" rx="11" ry="7" fill="${fur}"/><circle cx="39" cy="79" r="3" fill="#2a2420"/>` +
+    `<polygon points="58,57 68,37 76,58" fill="${mix(fur, "#000000", 0.3)}"/><circle cx="60" cy="68" r="2.5" fill="#2a2420"/>`;
+  const scene = (x, y, w, o = {}) => {
+    const k = w / 200, sky = o.snow ? "#9fb3c8" : "#3a4a6b", ground = o.snow ? "#e8eef4" : "#4b6b3a";
+    return `<g transform="translate(${x},${y}) scale(${k})"><rect width="200" height="150" fill="${sky}"/><rect y="118" width="200" height="32" fill="${ground}"/>${DOG(o.fur || (o.wolf ? "#8d8f96" : "#c89b6d"))}` +
+      (o.dim ? `<rect width="200" height="150" fill="#000" opacity="${o.dim}"/>` : "") + (o.over || "") + `<rect width="200" height="150" fill="none" stroke="${C.line}" stroke-width="${1.5 / k}"/></g>`;
+  };
+  const imp = (x, y) => Math.min(1, Math.exp(-((x - 58) ** 2 + (y - 74) ** 2) / (2 * 16 ** 2)) + 0.45 * Math.exp(-1.2 * (((x - 112) / 46) ** 2 + ((y - 96) / 21) ** 2)));
+  const dots = (seed, noise, gain, col, neg, thr = 0) => { const g = rng(seed); let s = ""; for (let i = 0; i < 1500; i++) { const x = g() * 200, y = g() * 150, v = imp(x, y); if (v >= thr && g() < noise + gain * v) { const c = neg && g() < 0.18 ? neg : col; s += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="2.4" height="2.4" fill="${c}" opacity="${(0.5 + 0.5 * v).toFixed(2)}"/>`; } } return s; };
+  const row = (W, items, pw) => { const ph = pw * 0.75, gap = (W - items.length * pw) / (items.length + 1); let s = ""; items.forEach((it, i) => { const x = gap + i * (pw + gap); s += scene(x, 8, pw, it) + T(x + pw / 2, 8 + ph + 17, it.cap, { a: "middle", b: true }) + (it.sub ? T(x + pw / 2, 8 + ph + 31, it.sub, { a: "middle", fs: 10, c: C.muted }) : ""); }); return { s, h: 8 + ph + 40 }; };
+  const VIR = ["#fde725", "#7ad151", "#22a884", "#2a788e", "#414487", "#440154"];
+  const XR = [["0,0 200,0 200,118 0,118", 5], ["0,118 200,118 200,150 0,150", 5], ["150,46 182,46 182,90 150,90", 4], ["72,116 160,116 160,136 72,136", 4], ["116,72 160,76 160,116 116,118", 3], ["84,74 116,72 116,118 84,118", 2], ["56,34 80,34 80,55 56,55", 1], ["26,68 44,68 46,90 26,90", 1], ["44,52 84,52 86,92 44,92", 0]];
+
+  return {
+    xai() {
+      const W = 640, H = 300; let s = win(W, H, "Agent Platform · endpoint.explain() · Sampled Shapley (path_count 10)");
+      s += T(20, 50, "baseline_output_value 0.30", { m: true, c: C.muted }) + T(230, 50, "instance_output_value 0.60", { m: true }) + T(450, 50, "approximation_error 0.6%", { m: true, c: C.teal });
+      const f = [["support_tickets = 6", 0.17], ["tenure_months = 3", 0.12], ["plan = basic", 0.07], ["has_autopay = true", -0.03], ["monthly_spend = 80", -0.05], ["region = EU", 0.02]].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+      const z = 400, k = 900;
+      s += L(z, 66, z, 66 + f.length * 30, C.muted, 1, "3 3");
+      f.forEach(([n, v], i) => { const y = 72 + i * 30, w = Math.abs(v) * k; s += T(230, y + 13, n, { a: "end", m: true, fs: 10.5 }) + R(v > 0 ? z : z - w, y, w, 18, v > 0 ? C.red : C.blue, { rx: 3 }) + T(v > 0 ? z + w + 6 : z - w - 6, y + 13, (v > 0 ? "+" : "") + v.toFixed(2), { a: v > 0 ? "start" : "end", fs: 10.5, c: C.muted }); });
+      s += T(z, 66 + f.length * 30 + 18, "0", { a: "middle", fs: 10, c: C.muted }) + T(z - 120, 66 + f.length * 30 + 18, "← lowers churn probability", { a: "middle", fs: 10, c: C.blue }) + T(z + 130, 66 + f.length * 30 + 18, "raises churn probability →", { a: "middle", fs: 10, c: C.red });
+      s += T(20, H - 18, "0.30 + (0.17 + 0.12 + 0.07 − 0.03 − 0.05 + 0.02) = 0.60   ← attributions add up (completeness)", { fs: 10.5, c: C.green });
+      return svg(W, H, s, "Feature attribution bar chart from an explain response");
+    },
+    saliency() { const r = row(640, [{ cap: "Original" }, { cap: "Vanilla gradient", sub: "noisy speckles everywhere", dim: 0.65, over: dots(7, 0.2, 0.55, "#ffffff") }, { cap: "SmoothGrad", sub: "averaged over noisy copies", dim: 0.65, over: dots(7, 0.015, 0.9, "#ffffff") }], 190); return svg(640, r.h, r.s, "Vanilla gradient and SmoothGrad saliency maps"); },
+    ig() { const r = row(640, [{ cap: "Original" }, { cap: "Integrated Gradients", sub: "green supports, pink opposes", dim: 0.55, over: dots(11, 0.03, 0.9, "#7ee07a", "#ff7fb0") }, { cap: "Strongest pixels only", sub: "clipped to the top attributions", dim: 0.7, over: dots(11, 0, 1, "#7ee07a", null, 0.55) }], 190); return svg(640, r.h, r.s, "Integrated Gradients pixel attributions"); },
+    xrai() {
+      const id = ++uid;
+      const heat = XR.map(([p, k]) => `<polygon points="${p}" fill="${VIR[k]}" opacity="0.82" stroke="#000" stroke-opacity="0.35"/>`).join("");
+      const top = XR.filter(([, k]) => k <= 1);
+      const clip = `<defs><clipPath id="xr${id}">${top.map(([p]) => `<polygon points="${p}"/>`).join("")}</clipPath></defs>`;
+      const topView = `<rect width="200" height="150" fill="#000" opacity="0.72"/>${clip}<g clip-path="url(#xr${id})"><rect width="200" height="150" fill="#3a4a6b"/>${DOG("#c89b6d")}</g>` + top.map(([p]) => `<polygon points="${p}" fill="none" stroke="#fde725" stroke-width="2"/>`).join("");
+      const r = row(640, [{ cap: "Original" }, { cap: "XRAI heat map", sub: "yellow = most important region", over: heat }, { cap: "Top 30% of regions", sub: "the usual way to show XRAI", over: topView }], 190);
+      let leg = ""; VIR.forEach((c, i) => { leg += R(230 + i * 30, r.h + 2, 30, 10, c); }); leg += T(225, r.h + 11, "more important", { a: "end", fs: 10, c: C.muted }) + T(415, r.h + 11, "less important", { fs: 10, c: C.muted });
+      return svg(640, r.h + 22, r.s + leg, "XRAI region attributions");
+    },
+    gradcam() {
+      const id = ++uid;
+      const grad = (cx, cy, rx, ry) => `<defs><radialGradient id="gc${id}${cx}"><stop offset="0" stop-color="#ff3b3b" stop-opacity="0.85"/><stop offset="0.45" stop-color="#ffd23b" stop-opacity="0.6"/><stop offset="0.75" stop-color="#3bd2ff" stop-opacity="0.25"/><stop offset="1" stop-color="#3b5bff" stop-opacity="0"/></radialGradient></defs><ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="url(#gc${id}${cx})"/>`;
+      let grid = ""; for (let i = 1; i < 7; i++) grid += `<line x1="${i * 200 / 7}" y1="0" x2="${i * 200 / 7}" y2="150" stroke="#fff" stroke-opacity="0.12"/><line x1="0" y1="${i * 150 / 7}" x2="200" y2="${i * 150 / 7}" stroke="#fff" stroke-opacity="0.12"/>`;
+      const r = row(640, [{ cap: "Original" }, { cap: "Grad-CAM for \"dog\"", sub: "coarse 7×7 map, upsampled", over: grad(80, 82, 70, 52) + grid }, { cap: "Grad-CAM for \"grass\"", sub: "same image, different class", over: grad(100, 136, 110, 28) + grid }], 190);
+      return svg(640, r.h, r.s, "Grad-CAM heat maps for two classes");
+    },
+    examples() {
+      const W = 680, H = 344; let s = win(W, H, "Agent Platform · example-based explanation · neighbor_count 8 · preset PRECISE");
+      s += scene(20, 48, 200, { snow: true }) + T(120, 218, "Input", { a: "middle", b: true }) + T(120, 234, "predicted: wolf (0.81)", { a: "middle", c: C.amber, m: true, fs: 10.5 });
+      const nb = [["wolf", 0.08, { snow: true, wolf: true }], ["wolf", 0.11, { snow: true, wolf: true }], ["wolf", 0.12, { snow: true, wolf: true, fur: "#9a9ca3" }], ["dog", 0.14, { snow: true, fur: "#d9b38c" }], ["wolf", 0.15, { snow: true, wolf: true }], ["cat", 0.17, { fur: "#b08060" }, true], ["wolf", 0.18, { snow: true, wolf: true }], ["wolf", 0.21, { snow: true, wolf: true }]];
+      nb.forEach(([lab, d, o, flag], i) => { const x = 250 + (i % 4) * 106, y = 50 + Math.floor(i / 4) * 116; s += scene(x, y, 96, o) + T(x + 48, y + 88, lab + " · d=" + d.toFixed(2), { a: "middle", m: true, fs: 10, c: flag ? C.red : C.text }) + (flag ? T(x + 48, y + 102, "label looks wrong", { a: "middle", fs: 9.5, c: C.red }) + R(x - 2, y - 2, 100, 76, "none", { s: C.red, sw: 2, rx: 3 }) : ""); });
+      s += T(20, H - 46, "7 of 8 neighbours share a snowy background → the model may be using \"snow\" as a shortcut.", { fs: 10.5, c: C.amber });
+      s += T(20, H - 28, "A \"cat\" label among dogs and wolves → a likely mislabelled training example to review.", { fs: 10.5, c: C.red });
+      return svg(W, H, s, "Example-based explanation with nearest neighbours");
+    },
+    witperf() {
+      const W = 700, H = 380; let s = win(W, H, "What-If Tool", ["Datapoint editor", "Performance & Fairness", "Features"], 1);
+      s += box(12, 60, 206, 308, "Configure");
+      [["Ground truth feature", "approved"], ["Cost ratio (FP/FN)", "1.00"], ["Slice by", "applicant_group"]].forEach(([k, v], i) => { s += T(24, 96 + i * 40, k, { fs: 10, c: C.muted }) + R(24, 101 + i * 40, 182, 18, C.panel2, { rx: 3 }) + T(30, 114 + i * 40, v, { m: true, fs: 10.5 }); });
+      s += T(24, 232, "Fairness strategy", { fs: 10, c: C.muted });
+      ["Custom thresholds", "Single threshold", "Demographic parity", "Equal opportunity", "Equal accuracy"].forEach((n, i) => { const y = 250 + i * 22, on = i === 3; s += O(32, y - 4, 5, on ? C.green : "none", { s: on ? C.green : C.muted, sw: 1.5 }) + T(44, y, n, { fs: 10.5, c: on ? C.green : C.text, b: on }); });
+      const slice = (y, name, n, th, cm, m) => {
+        let t = box(228, y, 460, 148, name + "   (n = " + n + ")");
+        t += T(240, y + 38, "Threshold", { fs: 10, c: C.muted }) + L(240, y + 50, 400, y + 50, C.line, 4) + L(240, y + 50, 240 + 160 * th, y + 50, C.green, 4) + O(240 + 160 * th, y + 50, 7, C.green) + T(410, y + 54, th.toFixed(2), { m: true, fs: 10.5 });
+        t += R(240, y + 66, 72, 72, C.panel2) + L(240, y + 138, 312, y + 66, C.muted, 1, "3 3") + `<path d="M240 ${y + 138} C 246 ${y + 90}, 262 ${y + 74}, 312 ${y + 66}" stroke="${C.blue}" stroke-width="2" fill="none"/>` + O(240 + 72 * m[1], y + 138 - 72 * m[0], 3.5, C.amber) + T(276, y + 64, "ROC", { a: "middle", fs: 9.5, c: C.muted });
+        const cells = [["TP", cm[0], C.green], ["FN", cm[1], C.red], ["FP", cm[2], C.red], ["TN", cm[3], C.green]];
+        cells.forEach(([lab, v, col], i) => { const cx = 340 + (i % 2) * 76, cy = y + 66 + Math.floor(i / 2) * 36; t += R(cx, cy, 72, 32, col, { op: 0.18 + v / 120, rx: 3 }) + T(cx + 36, cy + 14, lab, { a: "middle", fs: 9.5, c: C.muted }) + T(cx + 36, cy + 27, v + "%", { a: "middle", b: true, fs: 11 }); });
+        t += T(510, y + 82, "TPR  " + m[0].toFixed(2), { m: true, fs: 11, c: C.green }) + T(510, y + 102, "FPR  " + m[1].toFixed(2), { m: true, fs: 11 }) + T(510, y + 122, "Acc  " + m[2].toFixed(2), { m: true, fs: 11 });
+        return t;
+      };
+      s += slice(60, "applicant_group = A", "1,240", 0.46, [39, 11, 8, 42], [0.78, 0.16, 0.81]);
+      s += slice(218, "applicant_group = B", "610", 0.58, [27, 8, 5, 60], [0.78, 0.08, 0.87]);
+      s += T(240, H - 8, "Equal opportunity → different thresholds per slice, same true positive rate (0.78)", { fs: 10.5, c: C.amber });
+      return svg(W, H, s, "What-If Tool Performance and Fairness tab");
+    },
+    witedit() {
+      const W = 700, H = 360; let s = win(W, H, "What-If Tool", ["Datapoint editor", "Performance & Fairness", "Features"], 0);
+      const f = [["age", "37", "36"], ["education", "Bachelors", "HS-grad"], ["hours_per_week", "40", "30"], ["occupation", "Sales", "Sales"], ["marital_status", "Married", "Married"], ["capital_gain", "0", "0"]];
+      s += box(12, 60, 250, 210, "Datapoint #312 (edited)") + box(448, 60, 240, 210, "Nearest counterfactual (L1)");
+      f.forEach(([k, v, cf], i) => { const y = 92 + i * 28, ed = k === "hours_per_week"; s += T(24, y + 4, k, { fs: 10.5, c: C.muted, m: true }) + R(140, y - 10, 110, 20, ed ? C.amber : C.panel2, { rx: 3, op: ed ? 0.35 : 1 }) + T(148, y + 4, ed ? "40 → 25" : v, { m: true, fs: 10.5, c: ed ? C.amber : C.text });
+        const diff = cf !== v; s += T(460, y + 4, k, { fs: 10.5, c: C.muted, m: true }) + R(574, y - 10, 104, 20, diff ? C.green : C.panel2, { rx: 3, op: diff ? 0.3 : 1 }) + T(582, y + 4, cf, { m: true, fs: 10.5, c: diff ? C.green : C.text }); });
+      s += box(272, 60, 166, 210, "Infer");
+      s += R(284, 86, 142, 24, C.green, { rx: 5 }) + T(355, 102, "Run inference", { a: "middle", b: true, c: C.bg, fs: 10.5 });
+      s += T(284, 132, "Run 1 (original)", { fs: 10, c: C.muted }) + T(284, 150, ">50K  score 0.62", { m: true, c: C.green }) + T(284, 178, "Run 2 (edited)", { fs: 10, c: C.muted }) + T(284, 196, "<=50K score 0.41", { m: true, c: C.red });
+      s += T(284, 226, "Counterfactual's score", { fs: 10, c: C.muted }) + T(284, 244, "<=50K score 0.37", { m: true, c: C.red });
+      s += box(12, 280, 676, 70, "Partial dependence: hours_per_week (this datapoint)");
+      const px = h => 70 + (h - 10) / 70 * 560, py = v => 340 - v * 40;
+      let d = ""; for (let h = 10; h <= 80; h += 2) { const v = 0.2 + 0.55 / (1 + Math.exp(-(h - 38) / 6)); d += (h === 10 ? "M" : "L") + px(h).toFixed(1) + " " + py(v).toFixed(1); }
+      s += `<path d="${d}" stroke="${C.blue}" stroke-width="2" fill="none"/>` + O(px(40), py(0.2 + 0.55 / (1 + Math.exp(-2 / 6))), 4, C.amber) + T(px(40) + 8, py(0.48) - 2, "now (40)", { fs: 9.5, c: C.amber }) + L(70, 340, 630, 340, C.line) + T(70, 352 - 2, "10", { fs: 9, c: C.muted }) + T(630, 350, "80 h", { fs: 9, c: C.muted, a: "end" });
+      return svg(W, H, s, "What-If Tool datapoint editor with nearest counterfactual and partial dependence");
+    },
+    lit() {
+      const W = 720, H = 430; let s = win(W, H, "LIT · sst2 sentiment classifier", ["Predictions", "Explanations", "Analysis"], 1);
+      s += box(12, 60, 350, 160, "Data table (872 examples)");
+      s += T(22, 94, "sentence", { fs: 10, c: C.muted }) + T(300, 94, "label", { fs: 10, c: C.muted }) + T(338, 94, "P(pos)", { fs: 10, c: C.muted, a: "middle" });
+      const rows = [["it's a charming and often affecting journey", "pos", "0.97"], ["unflinchingly bleak and desperate", "neg", "0.04"], ["the movie is not bad at all", "pos", "0.38"], ["a gorgeous, witty, seductive movie", "pos", "0.99"], ["nothing but boilerplate clichés", "neg", "0.07"]];
+      rows.forEach(([t, l, p], i) => { const y = 112 + i * 21, sel = i === 2; if (sel) s += R(16, y - 13, 342, 19, C.purple, { op: 0.25, rx: 3 }); s += T(22, y, t, { fs: 10, m: true, c: sel ? C.purple : C.text }) + T(300, y, l, { fs: 10, m: true }) + T(338, y, p, { fs: 10, m: true, a: "middle", c: sel ? C.red : C.text }); });
+      s += box(372, 60, 336, 160, "Embeddings (UMAP, [CLS] layer)");
+      const g = rng(5); for (let i = 0; i < 70; i++) { const pos = i % 2 === 0, cx = pos ? 600 : 470, cy = pos ? 120 : 165; s += O((cx + (g() - 0.5) * 120).toFixed(1), (cy + (g() - 0.5) * 70).toFixed(1), 2.6, pos ? C.green : C.red, { op: 0.8 }); }
+      s += O(535, 142, 6, "none", { s: C.purple, sw: 2.5 }) + O(535, 142, 2.6, C.purple) + T(545, 136, "selected", { fs: 9.5, c: C.purple }) + T(640, 212, "● pos", { fs: 9.5, c: C.green }) + T(680, 212, "● neg", { fs: 9.5, c: C.red });
+      s += box(12, 230, 470, 188, "Salience maps · \"the movie is not bad at all\" · target: pos");
+      const toks = ["the", "movie", "is", "not", "bad", "at", "all"];
+      const meth = [["Grad L2 norm", [0.05, 0.2, 0.05, 0.6, 0.9, 0.1, 0.3], true], ["Grad · Input", [0, 0.1, 0, -0.3, -0.8, 0.05, 0.25]], ["Integrated Gradients", [0, 0.05, 0, 0.55, -0.6, 0.1, 0.4]], ["LIME", [0.02, 0.1, 0, 0.35, -0.45, 0.15, 0.5]]];
+      meth.forEach(([n, ws, uns], i) => { const y = 270 + i * 36; s += T(22, y + 4, n, { fs: 10, c: C.muted }); let x = 150; toks.forEach((tk, j) => { const w = ws[j], wd = tk.length * 7 + 12, col = uns ? C.purple : w >= 0 ? C.green : C.red; s += R(x, y - 10, wd, 20, col, { op: Math.min(0.9, Math.abs(w)).toFixed(2), rx: 3 }) + T(x + wd / 2, y + 4, tk, { a: "middle", m: true, fs: 10.5 }); x += wd + 4; }); });
+      s += T(22, 410, "green supports pos · pink supports neg · purple = unsigned magnitude", { fs: 9.5, c: C.muted });
+      s += box(492, 230, 216, 188, "Classification results");
+      s += T(504, 272, "pos", { m: true }) + R(540, 262, 150 * 0.38, 14, C.green, { rx: 3 }) + T(540 + 150 * 0.38 + 6, 274, "0.38", { m: true, fs: 10.5 });
+      s += T(504, 300, "neg", { m: true }) + R(540, 290, 150 * 0.62, 14, C.red, { rx: 3 }) + T(540 + 150 * 0.62 + 6, 302, "0.62", { m: true, fs: 10.5 });
+      s += T(504, 336, "Ground truth: pos", { fs: 10.5 }) + T(504, 356, "Prediction: neg  ✗", { fs: 10.5, c: C.red, b: true }) + T(504, 384, "Try the datapoint editor:", { fs: 10, c: C.muted }) + T(504, 400, "\"not bad\" → \"good\"", { fs: 10, m: true, c: C.amber });
+      return svg(W, H, s, "Learning Interpretability Tool layout with salience maps");
+    },
+    litseq() {
+      const W = 720, H = 210; let s = win(W, H, "LIT · Sequence salience · Gemma (generative)");
+      s += T(16, 48, "Prompt", { fs: 10, c: C.muted });
+      const prompt = [["Summarize:", 0.05], ["The", 0], ["refund", 0.35], ["was", 0], ["issued", 0.3], ["on", 0.05], ["May", 0.2], ["3", 0.2], ["after", 0.05], ["the", 0], ["customer", 0.1], ["reported", 0.4], ["a", 0.05], ["damaged", 0.95], ["screen.", 0.7]];
+      let x = 16, y = 70; prompt.forEach(([tk, w]) => { const wd = tk.length * 7 + 10; if (x + wd > W - 16) { x = 16; y += 26; } s += R(x, y - 13, wd, 20, C.purple, { op: Math.max(0.06, w).toFixed(2), rx: 3 }) + T(x + wd / 2, y + 1, tk, { a: "middle", m: true, fs: 10.5 }); x += wd + 4; });
+      s += T(16, y + 34, "Model output (select a span to explain)", { fs: 10, c: C.muted });
+      const out = ["Refund", "issued", "May", "3", "for", "a", "damaged", "screen."]; x = 16; const oy = y + 58;
+      out.forEach(tk => { const wd = tk.length * 7 + 10, sel = tk === "damaged"; s += R(x, oy - 13, wd, 20, sel ? C.amber : C.panel2, { rx: 3, op: sel ? 0.55 : 1, s: sel ? C.amber : null }) + T(x + wd / 2, oy + 1, tk, { a: "middle", m: true, fs: 10.5 }); x += wd + 4; });
+      s += T(16, oy + 30, "↑ explaining the selected output token \"damaged\": the prompt's \"damaged\" and \"screen\" light up most", { fs: 10, c: C.amber });
+      return svg(W, H, s, "LIT sequence salience for a generative model");
+    },
+    shapwf() {
+      const W = 640, H = 300; let s = win(W, H, "shap.plots.waterfall(shap_values[0])");
+      const f = [["support_tickets = 6", 0.19], ["tenure_months = 2", 0.15], ["plan = basic", 0.06], ["monthly_spend = 80", -0.04], ["region = EU", 0.02], ["2 other features", 0.06]];
+      const px = v => 230 + (v - 0.25) / 0.55 * 380, base = 0.30;
+      let cum = base; const pos = []; for (let i = f.length - 1; i >= 0; i--) { pos[i] = [cum, cum + f[i][1]]; cum += f[i][1]; }
+      f.forEach(([n, v], i) => { const y = 54 + i * 30, [a, b] = pos[i], x1 = px(Math.min(a, b)), x2 = px(Math.max(a, b)), up = v > 0, col = up ? C.red : C.blue, tip = 8;
+        const pts = up ? `${x1},${y} ${x2 - tip},${y} ${x2},${y + 10} ${x2 - tip},${y + 20} ${x1},${y + 20}` : `${x2},${y} ${x1 + tip},${y} ${x1},${y + 10} ${x1 + tip},${y + 20} ${x2},${y + 20}`;
+        s += T(220, y + 14, n, { a: "end", m: true, fs: 10.5 }) + `<polygon points="${pts}" fill="${col}"/>` + (x2 - x1 > 40 ? T((x1 + x2) / 2, y + 14, (up ? "+" : "") + v.toFixed(2), { a: "middle", fs: 10, c: C.bg, b: true }) : T(up ? x2 + 6 : x1 - 6, y + 14, (up ? "+" : "") + v.toFixed(2), { a: up ? "start" : "end", fs: 10, c: col, b: true }));
+        if (i > 0) s += L(px(pos[i][1]), y, px(pos[i][1]), y - 10, C.muted, 1, "2 2"); });
+      const ay = 54 + f.length * 30 + 6; s += L(230, ay, 610, ay, C.muted);
+      [0.3, 0.4, 0.5, 0.6, 0.7].forEach(v => { s += L(px(v), ay, px(v), ay + 4, C.muted) + T(px(v), ay + 16, v.toFixed(1), { a: "middle", fs: 9.5, c: C.muted }); });
+      s += T(px(base), ay + 32, "E[f(X)] = 0.30", { a: "middle", fs: 10.5, c: C.muted }) + L(px(base), ay, px(base), 54 + 5 * 30 + 20, C.muted, 1, "2 2");
+      s += T(px(cum), 44, "f(x) = " + cum.toFixed(2), { a: "middle", fs: 10.5, b: true }) + L(px(cum), 48, px(cum), 54, C.muted, 1, "2 2");
+      return svg(W, H, s, "SHAP waterfall plot");
+    },
+    shapbee() {
+      const W = 640, H = 300, id = ++uid; let s = win(W, H, "shap.plots.beeswarm(shap_values)");
+      const g = rng(21), px = v => 400 + v / 0.3 * 170;
+      const feats = [["support_tickets", fv => 0.26 * (fv - 0.35), 0.02], ["tenure_months", fv => -0.22 * (fv - 0.5), 0.02], ["plan_basic", fv => (fv > 0.5 ? 0.07 : -0.035), 0.015, true], ["monthly_spend", fv => -0.07 * (fv - 0.5), 0.02], ["region_EU", fv => (fv > 0.5 ? 0.015 : -0.01), 0.008, true]];
+      s += L(px(0), 40, px(0), 250, C.muted, 1, "3 3");
+      feats.forEach(([n, fn, nz, bin], i) => { const y = 58 + i * 40; s += T(210, y + 4, n, { a: "end", m: true, fs: 10.5 }) + L(220, y, 590, y, C.line, 0.5);
+        for (let j = 0; j < 80; j++) { let fv = g(); if (bin) fv = fv < 0.45 ? 0 : 1; const v = fn(fv) + (g() - 0.5) * 2 * nz, jit = (g() - 0.5) * 18 * Math.exp(-Math.abs(v) * 6); s += O(px(v).toFixed(1), (y + jit).toFixed(1), 2.6, mix("#5aa0ff", "#ff4f86", fv), { op: 0.85 }); } });
+      s += L(220, 256, 590, 256, C.muted); [-0.2, -0.1, 0, 0.1, 0.2].forEach(v => { s += T(px(v), 270, v.toFixed(1), { a: "middle", fs: 9.5, c: C.muted }); });
+      s += T(px(0), 288, "SHAP value (impact on churn probability)", { a: "middle", fs: 10, c: C.muted });
+      s += `<defs><linearGradient id="bg${id}" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#5aa0ff"/><stop offset="1" stop-color="#ff4f86"/></linearGradient></defs>` + R(606, 50, 10, 190, `url(#bg${id})`, { rx: 3 }) + T(622, 58, "High", { fs: 9.5, c: C.muted }) + T(622, 240, "Low", { fs: 9.5, c: C.muted }) + T(632, 150, "Feature value", { fs: 9.5, c: C.muted, r: 90, a: "middle" });
+      return svg(W, H, s, "SHAP beeswarm summary plot");
+    },
+    shapdep() {
+      const W = 640, H = 290; let s = win(W, H, "shap.plots.scatter(shap_values[:, \"tenure_months\"], color=shap_values[:, \"plan\"])");
+      const g = rng(33), px = t => 70 + t / 60 * 520, py = v => 150 - v / 0.22 * 100;
+      s += L(70, 150, 590, 150, C.line, 1, "3 3") + L(70, 46, 70, 252, C.muted) + L(70, 252, 590, 252, C.muted);
+      for (let i = 0; i < 170; i++) { const t = g() * 60, basic = g() < 0.5, v = 0.16 * Math.exp(-t / 12) - 0.05 + (basic ? 0.05 * Math.exp(-t / 15) : 0) + (g() - 0.5) * 0.025; s += O(px(t).toFixed(1), py(v).toFixed(1), 2.8, basic ? "#ff4f86" : "#5aa0ff", { op: 0.8 }); }
+      [0, 12, 24, 36, 48, 60].forEach(t => { s += T(px(t), 266, t, { a: "middle", fs: 9.5, c: C.muted }); }); [-0.1, 0, 0.1, 0.2].forEach(v => { s += T(64, py(v) + 3, v.toFixed(1), { a: "end", fs: 9.5, c: C.muted }); });
+      s += T(330, 282, "tenure_months", { a: "middle", fs: 10, c: C.muted }) + T(22, 150, "SHAP value for tenure", { a: "middle", fs: 10, c: C.muted, r: -90 });
+      s += O(470, 60, 4, "#ff4f86") + T(480, 64, "plan = basic", { fs: 10 }) + O(470, 78, 4, "#5aa0ff") + T(480, 82, "plan = premium", { fs: 10 });
+      return svg(W, H, s, "SHAP dependence plot");
+    },
+    pdpice() {
+      const W = 640, H = 290; let s = win(W, H, "PartialDependenceDisplay.from_estimator(model, X, [\"discount_pct\"], kind=\"both\")");
+      const g = rng(44), px = d => 70 + d / 30 * 520, py = v => 252 - v * 200;
+      s += L(70, 46, 70, 252, C.muted) + L(70, 252, 590, 252, C.muted);
+      const lines = []; for (let i = 0; i < 26; i++) { const nw = i % 2 === 0, a = (nw ? 0.3 : 0.62) + (g() - 0.5) * 0.12, b = (nw ? 0.011 : -0.011) * (0.7 + g() * 0.6); lines.push([a, b]); let d = ""; for (let x = 0; x <= 30; x += 3) d += (x ? "L" : "M") + px(x).toFixed(1) + " " + py(a + b * x).toFixed(1); s += `<path d="${d}" stroke="${nw ? C.blue : C.red}" stroke-opacity="0.45" stroke-width="1.2" fill="none"/>`; }
+      let d = ""; for (let x = 0; x <= 30; x += 3) { const m = lines.reduce((acc, [a, b]) => acc + a + b * x, 0) / lines.length; d += (x ? "L" : "M") + px(x).toFixed(1) + " " + py(m).toFixed(1); }
+      s += `<path d="${d}" stroke="${C.green}" stroke-width="4" fill="none"/>`;
+      [0, 10, 20, 30].forEach(x => { s += T(px(x), 266, x + "%", { a: "middle", fs: 9.5, c: C.muted }); }); [0.2, 0.4, 0.6, 0.8].forEach(v => { s += T(64, py(v) + 3, v.toFixed(1), { a: "end", fs: 9.5, c: C.muted }); });
+      s += T(330, 282, "discount_pct", { a: "middle", fs: 10, c: C.muted }) + T(22, 150, "predicted purchase probability", { a: "middle", fs: 10, c: C.muted, r: -90 });
+      s += L(430, 58, 452, 58, C.blue, 2) + T(458, 62, "ICE: new customers", { fs: 10 }) + L(430, 76, 452, 76, C.red, 2) + T(458, 80, "ICE: loyal customers", { fs: 10 }) + L(430, 94, 452, 94, C.green, 4) + T(458, 98, "PDP (average): nearly flat", { fs: 10, c: C.green });
+      return svg(W, H, s, "Partial dependence with ICE curves");
+    },
+    permgain() {
+      const W = 680, H = 290; let s = win(W, H, "Same model, two global importance measures");
+      const chart = (x0, title, data, max, err) => { const S = 125; let t = box(x0, 36, 324, 242, title); data.forEach(([n, v, e], i) => { const y = 70 + i * 32, w = v / max * S, hi = n === "customer_id_hash"; t += T(x0 + 128, y + 12, n, { a: "end", m: true, fs: 10, c: hi ? C.amber : C.text }) + R(x0 + 136, y, w, 16, hi ? C.amber : C.blue, { rx: 3 }); if (err) t += L(x0 + 136 + (v - e) / max * S, y + 8, x0 + 136 + (v + e) / max * S, y + 8, C.text, 1.5) + L(x0 + 136 + (v - e) / max * S, y + 3, x0 + 136 + (v - e) / max * S, y + 13, C.text) + L(x0 + 136 + (v + e) / max * S, y + 3, x0 + 136 + (v + e) / max * S, y + 13, C.text); t += T(x0 + 136 + w + (err ? e / max * S : 0) + 6, y + 12, err ? v.toFixed(3) : v.toFixed(2), { fs: 9.5, c: C.muted }); }); return t; };
+      s += chart(12, "Tree gain importance (training data)", [["customer_id_hash", 0.31], ["tenure_months", 0.22], ["support_tickets", 0.2], ["monthly_spend", 0.15], ["region", 0.07], ["plan", 0.05]], 0.32);
+      s += chart(344, "Permutation importance (validation, accuracy drop)", [["support_tickets", 0.081, 0.006], ["tenure_months", 0.064, 0.007], ["plan", 0.022, 0.004], ["monthly_spend", 0.015, 0.005], ["region", 0.004, 0.003], ["customer_id_hash", 0.001, 0.002]], 0.095, true);
+      return svg(W, H, s, "Tree gain importance compared with permutation importance");
+    },
+    tcav() {
+      const W = 640, H = 300; let s = win(W, H, "TCAV · layer mixed4c · 50 random runs per concept");
+      const py = v => 240 - v * 180, groups = [["class: zebra", [["striped", 0.94, 0.03, true], ["zigzagged", 0.71, 0.05, true], ["dotted", 0.52, 0.09, false]]], ["class: doctor", [["lab coat", 0.88, 0.04, true], ["stethoscope", 0.81, 0.05, true], ["male", 0.66, 0.05, true, true]]]];
+      s += R(60, py(0.6), 560, py(0.4) - py(0.6), C.muted, { op: 0.12 }) + L(60, py(0.5), 620, py(0.5), C.muted, 1, "4 4");
+      s += L(60, 50, 60, 240, C.muted) + L(60, 240, 620, 240, C.muted); [0, 0.25, 0.5, 0.75, 1].forEach(v => { s += T(54, py(v) + 3, v.toFixed(2), { a: "end", fs: 9.5, c: C.muted }); });
+      groups.forEach(([gname, cs], gi) => { const gx = 90 + gi * 270; s += T(gx + 105, 262, gname, { a: "middle", b: true, fs: 10.5 }); cs.forEach(([n, v, e, sig, flag], i) => { const x = gx + i * 72, col = flag ? C.amber : sig ? C.green : C.line; s += R(x, py(v), 48, 240 - py(v), col, { rx: 3 }) + L(x + 24, py(v + e), x + 24, py(v - e), C.text, 1.5) + T(x + 24, py(v + e) - 6, sig ? v.toFixed(2) + " *" : v.toFixed(2) + " n.s.", { a: "middle", fs: 9.5, c: sig ? C.text : C.muted }) + T(x + 24, 280, n, { a: "middle", fs: 10, c: flag ? C.amber : C.text }); }); });
+      s += T(320, 296, "dashed line and band = random concepts (≈ 0.5)   * significant vs random runs   amber = worth auditing", { a: "middle", fs: 9.5, c: C.muted });
+      return svg(W, H + 6, s, "TCAV score bar chart");
+    },
+    ace() {
+      const W = 680, H = 300; let s = win(W, H, "ACE · class: police van · discovered concepts ranked by TCAV score");
+      const g = rng(57);
+      const patch = (x, y, kind) => { let p = R(x, y, 46, 46, kind === "wheel" ? "#5a6170" : kind === "text" ? "#e9eef5" : "#55585e", { rx: 3 });
+        if (kind === "wheel") { const cx = x + 23 + (g() - 0.5) * 8, cy = y + 23 + (g() - 0.5) * 8; p += O(cx, cy, 15 + g() * 4, "#1d1f24") + O(cx, cy, 6, "#9aa3b2"); }
+        else if (kind === "text") { for (let i = 0; i < 3; i++) p += R(x + 5 + g() * 6, y + 8 + i * 12, 20 + g() * 16, 6, "#2f5fd0", { rx: 1 }); }
+        else { for (let i = 0; i < 40; i++) p += R(x + g() * 44, y + g() * 44, 2, 2, g() < 0.5 ? "#6d7178" : "#3f4248"); }
+        return p; };
+      const cs = [["Concept 1", "wheel", 0.89, "\"wheels\""], ["Concept 2", "text", 0.77, "\"police lettering\""], ["Concept 3", "road", 0.63, "\"asphalt\" (background!)"]];
+      cs.forEach(([n, kind, v, name], i) => { const y = 44 + i * 82; s += T(16, y + 22, n, { b: true, fs: 10.5 }) + T(16, y + 38, name, { fs: 10, c: kind === "road" ? C.amber : C.muted });
+        for (let j = 0; j < 6; j++) s += patch(150 + j * 54, y + 2, kind);
+        s += R(490, y + 16, 150 * v, 16, kind === "road" ? C.amber : C.green, { rx: 3 }) + T(490 + 150 * v + 6, y + 28, v.toFixed(2) + " *", { fs: 10, c: C.muted }); });
+      s += T(490, 38, "TCAV score", { fs: 10, c: C.muted }) + T(16, H - 10, "Segments clustered automatically; people name each cluster and flag shortcuts such as a background texture.", { fs: 10, c: C.muted });
+      return svg(W, H, s, "ACE discovered concepts with example patches");
+    }
+  };
+})();
+document.querySelectorAll("details.gal").forEach(d => d.addEventListener("toggle", () => {
+  if (!d.open || d.dataset.done) return;
+  d.dataset.done = "1";
+  d.querySelector(".fig").innerHTML = d.dataset.fig.split(",").map(k => GAL[k]()).join('<div style="height:12px"></div>');
+}));
+$("galOpen").onclick = () => document.querySelectorAll("details.gal").forEach(d => { d.open = true; });
+$("galClose").onclick = () => document.querySelectorAll("details.gal").forEach(d => { d.open = false; });
 </script>
 </body>
 </html>
