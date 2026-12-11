@@ -94,7 +94,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (30 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (32 questions)</a></li>
   </ol>
 </nav>
 
@@ -298,13 +298,81 @@ point-in-time join with labels                               FetchFeatureValues(
 </table>
 <div class="warn"><strong>An unkeyed hash isn't protection.</strong> Phone numbers, card numbers and dates have few enough possible values to hash every one and look up the result. Use a keyed hash or encryption (<code>CryptoHashConfig</code> or <code>CryptoDeterministicConfig</code> with a key wrapped by Cloud KMS), and keep the key away from the people who use the data.</div>
 
-<h4>Measuring re-identification risk</h4>
+<h4 id="kanon">Measuring re-identification risk: k-anonymity and l-diversity</h4>
+<p>Removing names doesn't stop a <strong>linkage attack</strong>: joining your "anonymous" table to a public one (a voter roll, a social profile) on the quasi-identifiers. Latanya Sweeney showed that ZIP code, birth date and sex together uniquely identify about 87% of Americans, and used them to find the Massachusetts governor's medical record in a "de-identified" hospital release. k-anonymity and l-diversity measure how exposed a table is to this kind of attack.</p>
+<table>
+  <tr><th>Term</th><th>Meaning</th></tr>
+  <tr><td><strong>Equivalence class</strong></td><td>All the rows that share the same values for every quasi-identifier. An attacker who knows your quasi-identifiers can narrow you down to your class, but no further</td></tr>
+  <tr><td><strong>k-anonymity</strong></td><td>Every equivalence class has <strong>at least k rows</strong>. The table's k is the size of its <em>smallest</em> class. Each person hides in a crowd of at least k</td></tr>
+  <tr><td><strong>l-diversity</strong> (distinct)</td><td>Every equivalence class contains <strong>at least l different values</strong> of the sensitive attribute. Stricter variants use entropy so that one value can't dominate</td></tr>
+  <tr><td><strong>t-closeness</strong></td><td>The sensitive values' distribution in each class is within distance t of their distribution in the whole table, so a class doesn't reveal much more than the table as a whole</td></tr>
+</table>
+<h4>Worked example</h4>
+<p>Quasi-identifiers: age, ZIP, gender. Sensitive attribute: diagnosis. In the raw table every row is unique (k = 1). After bucketing age to decades and keeping 3 ZIP digits:</p>
+<table>
+  <tr><th>Age</th><th>ZIP</th><th>Gender</th><th>Diagnoses in the class</th><th>Class size</th><th>Distinct diagnoses</th></tr>
+  <tr><td>30–39</td><td>941**</td><td>F</td><td>Flu, Asthma, Flu, Diabetes</td><td>4</td><td>3</td></tr>
+  <tr><td>40–49</td><td>941**</td><td>M</td><td>HIV, HIV, HIV, HIV</td><td>4</td><td><strong>1</strong></td></tr>
+  <tr><td>50–59</td><td>946**</td><td>F</td><td>Flu, Cancer</td><td><strong>2</strong></td><td>2</td></tr>
+  <tr><td>50–59</td><td>946**</td><td>M</td><td>Asthma, Flu</td><td><strong>2</strong></td><td>2</td></tr>
+</table>
 <ul>
-  <li><strong>k-anonymity</strong>: every combination of quasi-identifier values is shared by at least k records, so each person hides in a crowd of k. Bucketing and suppressing rare rows raise k.</li>
-  <li><strong>l-diversity</strong>: each of those groups also contains at least l different sensitive values. Without it, a group of 20 people who all have the same diagnosis still reveals that diagnosis (the homogeneity attack).</li>
-  <li><strong>k-map</strong> and <strong>δ-presence</strong>: estimate risk against a larger reference population, for when your table is a sample.</li>
-  <li>Sensitive Data Protection's <strong>risk analysis</strong> jobs compute these on BigQuery tables. Run them on the de-identified output, not only the input.</li>
+  <li><strong>k = 2</strong>: the smallest classes have 2 rows. Dropping gender merges the two 50–59 classes, which gives k = 4.</li>
+  <li><strong>l = 1</strong>: everyone in the 40–49 / 941** / M class has HIV. An attacker who knows a 45-year-old man from 94110 is in the table learns his diagnosis without finding his row. This is the <strong>homogeneity attack</strong>, and k-anonymity alone can't stop it.</li>
 </ul>
+<h4>The attacks each measure defends against</h4>
+<table>
+  <tr><th>Attack</th><th>How it works</th><th>Defence</th></tr>
+  <tr><td>Linkage / re-identification</td><td>Join on quasi-identifiers to an outside dataset and find a unique match</td><td><strong>k-anonymity</strong></td></tr>
+  <tr><td>Homogeneity</td><td>Everyone in the victim's class has the same sensitive value</td><td><strong>l-diversity</strong></td></tr>
+  <tr><td>Background knowledge</td><td>The attacker rules out values ("he isn't a smoker, so it's not lung cancer")</td><td>Larger l, entropy l-diversity</td></tr>
+  <tr><td>Skewness and similarity</td><td>The values are distinct but all serious, or a class has 90% positives against 1% overall</td><td><strong>t-closeness</strong></td></tr>
+  <tr><td>Anything using auxiliary data or model outputs, including composition across releases</td><td>Combining several k-anonymous releases, or querying a model trained on the data</td><td>None of the above: <strong>differential privacy</strong> gives a guarantee that holds whatever the attacker knows</td></tr>
+</table>
+<h4>How to reach a target k and l</h4>
+<ul>
+  <li><strong>Generalize</strong> quasi-identifiers: bucket age, truncate ZIP codes, keep only the year of a date, roll job titles up to job families.</li>
+  <li><strong>Suppress</strong>: drop the few rows in tiny classes (outliers such as a 97-year-old in a rural ZIP code), or blank one of their values. Often a small suppression avoids heavy generalization of everyone else.</li>
+  <li><strong>Drop</strong> quasi-identifiers the model doesn't need.</li>
+  <li>For l-diversity, generalize further so that homogeneous classes merge with others, or suppress them. Generalizing the sensitive value itself (for example, a diagnosis category) also works.</li>
+  <li><strong>Trade-off</strong>: every step loses detail the model might use. Choose the generalization that hits the target with the least loss, and re-check model metrics on the de-identified data.</li>
+  <li><strong>Limits</strong>: these are properties of one table release against one choice of quasi-identifiers. They weaken quickly with many columns (high-dimensional data), say nothing about what a trained model reveals, and don't compose across releases.</li>
+</ul>
+<h4>In Sensitive Data Protection</h4>
+<table>
+  <tr><th>Risk analysis job</th><th>You provide</th><th>You get</th></tr>
+  <tr><td><strong>k-anonymity</strong></td><td>The quasi-identifier columns (optionally an entity ID, so several rows for one person count once)</td><td>A histogram of equivalence class sizes: how many rows sit in classes smaller than your target k</td></tr>
+  <tr><td><strong>l-diversity</strong></td><td>The quasi-identifiers and the <strong>sensitive attribute</strong></td><td>A histogram of distinct sensitive values per class, so you can find homogeneous classes</td></tr>
+  <tr><td><strong>k-map</strong></td><td>The quasi-identifiers plus a population estimate (built-in statistics such as US ZIP codes, or your own auxiliary table)</td><td>Re-identification risk when your table is only a sample of a larger population</td></tr>
+  <tr><td><strong>δ-presence</strong></td><td>The quasi-identifiers plus a population estimate</td><td>The probability that a given person is <em>in</em> the dataset at all (which matters when membership is itself sensitive, such as an HIV clinic list)</td></tr>
+</table>
+<p>Run the analysis on the <strong>de-identified output</strong>, adjust the de-identification template (more generalization, record suppression), and run it again until the histogram meets your target.</p>
+<div class="mn"><strong>k hides who you are, l hides what you have, t hides how unusual your group is, and DP holds whatever the attacker already knows.</strong></div>
+
+<h4>k-anonymity and l-diversity calculator</h4>
+<p>Each line is age, ZIP, gender, diagnosis. Choose how much to generalize the quasi-identifiers and see the equivalence classes, k and l. With the defaults, the table reaches k = 2 but has a homogeneous class. Try setting gender to "drop", then try exact ages.</p>
+<div class="card">
+  <div class="tool">
+    <label>Rows: age, ZIP, gender, diagnosis<br><textarea id="kaRows" rows="12">34,94107,F,Flu
+36,94110,F,Asthma
+38,94112,F,Flu
+31,94103,F,Diabetes
+45,94110,M,HIV
+47,94109,M,HIV
+42,94114,M,HIV
+41,94107,M,HIV
+52,94611,F,Flu
+55,94610,M,Asthma
+58,94606,F,Cancer
+53,94609,M,Flu</textarea></label>
+    <label>Age bucket width (1 = exact age)<input id="kaAge" type="number" min="1" step="1" value="10"></label>
+    <label>ZIP digits kept (0–5)<input id="kaZip" type="number" min="0" max="5" step="1" value="3"></label>
+    <label>Gender<select id="kaGen"><option value="keep">keep</option><option value="drop">drop (suppress)</option></select></label>
+    <label>Target k<input id="kaK" type="number" min="1" step="1" value="3"></label>
+    <label>Target l<input id="kaL" type="number" min="1" step="1" value="2"></label>
+  </div>
+  <div class="outbox mono" id="kaOut"></div>
+</div>
 
 <h4>A de-identification pipeline on Google Cloud</h4>
 <ol>
@@ -448,7 +516,7 @@ aiplatform.get_experiment_df()        # compare runs as a DataFrame</code></pre>
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">15. Practice quiz (30 questions)</h2>
+<h2 id="quiz">15. Practice quiz (32 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -524,7 +592,9 @@ const questions = [
   {"q":"A churn model needs to join three tables on customer email and count purchases per customer, but data scientists must never see real emails. Which transformation fits best?","opts":["Redact the email column","Mask all but the domain","Tokenize the email with a keyed hash (or deterministic encryption) so the same email always maps to the same token","Bucket emails by domain"],"a":2,"why":"Consistent tokens preserve joins and per-customer counts without exposing the value."},
   {"q":"A hospital wants to train on admission timelines, keeping the number of days between each patient's events, while hiding real dates. What should it use?","opts":["Date shifting with a consistent random shift per patient","Redact all dates","Replace dates with [DATE]","Mask the day digits"],"a":0,"why":"Shifting all of a patient's dates by the same amount preserves intervals while hiding true dates."},
   {"q":"After de-identification, every combination of age band, ZIP prefix and gender in a dataset is shared by at least 25 rows, but one group's rows all have the same diagnosis. Which property is missing?","opts":["k-anonymity","Format preservation","Referential integrity","l-diversity"],"a":3,"why":"k-anonymity holds (k = 25), but without diverse sensitive values within each group the diagnosis is still revealed."},
-  {"q":"Fraud analysts must be able to recover the real card number for cases a model flags, while training data contains no real card numbers and schema validators still expect 16 digits. What fits?","opts":["Redaction","Format-preserving encryption with a key in Cloud KMS","An unkeyed SHA-256 hash","Bucketing"],"a":1,"why":"FPE is reversible with the key and keeps the length and format."}
+  {"q":"Fraud analysts must be able to recover the real card number for cases a model flags, while training data contains no real card numbers and schema validators still expect 16 digits. What fits?","opts":["Redaction","Format-preserving encryption with a key in Cloud KMS","An unkeyed SHA-256 hash","Bucketing"],"a":1,"why":"FPE is reversible with the key and keeps the length and format."},
+  {"q":"A team removed names and patient IDs from a hospital dataset, but a researcher re-identified patients by joining on ZIP code, birth date and sex with a public voter list. Which property should have been measured and enforced before release?","opts":["Format preservation","k-anonymity on the quasi-identifiers (ZIP, birth date, sex)","CMEK on the dataset","Referential integrity"],"a":1,"why":"A linkage attack exploits unique quasi-identifier combinations; k-anonymity makes every combination shared by at least k rows."},
+  {"q":"Every equivalence class has at least 10 rows and 3 distinct diagnoses, yet one class is 90% cancer patients while the whole table is 5% cancer. Which stronger property addresses this?","opts":["t-closeness","A larger k","Redaction","Date shifting"],"a":0,"why":"t-closeness bounds how far each class's sensitive-value distribution can be from the overall distribution."}
 ];
 
 const scenarios = [
@@ -594,7 +664,13 @@ const cheat = [
   ["Data perturbation","Noise or swaps on values; no formal guarantee"],
   ["Quasi-identifier","ZIP, birth date, gender: identifying in combination"],
   ["k-anonymity / l-diversity","Each quasi-identifier group has at least k rows / l distinct sensitive values"],
-  ["De-identification template","Reusable SDP mapping of infoTypes or columns to transformations"]
+  ["De-identification template","Reusable SDP mapping of infoTypes or columns to transformations"],
+  ["Equivalence class","Rows sharing all quasi-identifier values"],
+  ["t-closeness","Each class's sensitive distribution close to the overall one"],
+  ["Linkage attack","Join on quasi-identifiers to an outside dataset to re-identify"],
+  ["Homogeneity attack","Everyone in a class has the same sensitive value (fails l-diversity)"],
+  ["k-map / delta-presence","SDP risk against a population estimate / probability a person is in the data"],
+  ["Suppression","Drop or blank rows in tiny equivalence classes"]
 ];
 
 const cards = [
@@ -626,7 +702,10 @@ const cards = [
   ["Hide dates, keep intervals","Date shifting per person"],
   ["Generalize quasi-identifiers","Bucketing"],
   ["PII in free text for an NLP model","Replace with infoType"],
-  ["Same-diagnosis group despite k = 25","Missing l-diversity"]
+  ["Same-diagnosis group despite k = 25","Missing l-diversity"],
+  ["Table's k equals…","The size of its smallest equivalence class"],
+  ["k-anonymous but everyone in a class has HIV","Homogeneity attack: needs l-diversity"],
+  ["Class distribution far from overall","t-closeness"]
 ];
 
 const examGotchas = [
@@ -800,6 +879,36 @@ function deid() {
   $("diOut").textContent = L.join("\n");
 }
 wire([[["diName", "diPhone", "diCard", "diEmail", "diAge", "diZip", "diSal", "diAdm", "diDis", "diKey", "diEps"], deid]]);
+
+function kanon() {
+  const w = Math.max(1, Math.round(num("kaAge", 10))), zd = Math.min(5, Math.max(0, Math.round(num("kaZip", 3))));
+  const keepG = $("kaGen").value === "keep", tk = Math.max(1, Math.round(num("kaK", 3))), tl = Math.max(1, Math.round(num("kaL", 2)));
+  const rows = $("kaRows").value.split("\n").map(l => l.split(",").map(x => x.trim())).filter(r => r.length >= 4 && isFinite(parseFloat(r[0])));
+  if (!rows.length) { $("kaOut").textContent = "Enter rows as: age, ZIP, gender, diagnosis"; return; }
+  const ageG = a => { a = Math.floor(parseFloat(a)); if (w === 1) return String(a); const lo = Math.floor(a / w) * w; return lo + "-" + (lo + w - 1); };
+  const zipG = z => (z.slice(0, zd) + "*****").slice(0, Math.max(5, z.length));
+  const cls = new Map();
+  rows.forEach(r => {
+    const q = [ageG(r[0]), zipG(r[1]), keepG ? r[2] : "*"].join(" | ");
+    if (!cls.has(q)) cls.set(q, []);
+    cls.get(q).push(r[3]);
+  });
+  const list = [...cls.entries()].map(([q, v]) => ({ q, n: v.length, d: new Set(v.map(x => x.toLowerCase())).size, vals: v }));
+  list.sort((a, b) => a.n - b.n || a.d - b.d);
+  const k = list[0].n, l = Math.min(...list.map(c => c.d));
+  const L = ["age | ZIP | gender".padEnd(28) + "rows  distinct  diagnoses"];
+  list.forEach(c => L.push(c.q.padEnd(28) + String(c.n).padEnd(6) + String(c.d).padEnd(10) + c.vals.join(", ") + (c.n < tk ? "   <k" : "") + (c.d < tl ? "   <l" : "") + (c.d === 1 && c.n > 1 ? "  homogeneous" : "")));
+  const badK = list.filter(c => c.n < tk).reduce((a, c) => a + c.n, 0), badL = list.filter(c => c.d < tl).length;
+  L.push("", rows.length + " rows in " + list.length + " equivalence classes",
+    "k = " + k + (k >= tk ? "   meets target k = " + tk : "   below target k = " + tk + ": " + badK + " rows sit in classes that are too small"),
+    "l = " + l + (l >= tl ? "   meets target l = " + tl : "   below target l = " + tl + ": " + badL + " class(es) don't have enough distinct diagnoses"), "");
+  if (k === 1) L.push("k = 1: at least one person is unique on these quasi-identifiers, so a linkage attack can find their row.");
+  if (k < tk) L.push("To raise k: widen the age buckets, keep fewer ZIP digits, drop gender, or suppress the rows in the smallest classes.");
+  if (list.some(c => c.d === 1 && c.n > 1)) L.push("A homogeneous class reveals its diagnosis to anyone who knows a member's quasi-identifiers, however large k is. Merge it with other classes or suppress it.");
+  if (k >= tk && l >= tl) L.push("Both targets met. Check that the model still performs on the generalized features.");
+  $("kaOut").textContent = L.join("\n");
+}
+wire([[["kaRows", "kaAge", "kaZip", "kaGen", "kaK", "kaL"], kanon]]);
 </script>
 </body>
 </html>
