@@ -91,7 +91,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (50 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (52 questions)</a></li>
   </ol>
 </nav>
 
@@ -164,6 +164,18 @@
   <tr><td><strong>Model-specific:</strong> tree gain-based importance, TCAV</td><td>Read the model's internals: split gains in a tree ensemble, or concept directions in a neural network's activations</td></tr>
 </table>
 <div class="note">Aggregated local explanations inherit the local method's requirements. Averaging Integrated Gradients still needs a differentiable model, and averaging Shapley values still depends on the baseline. Use a sample that represents the population, since the global ranking reflects whichever rows you averaged over. Average the <em>absolute</em> attributions: positive and negative effects would otherwise cancel out.</div>
+<h4>Image and concept explanations up close: XRAI and TCAV</h4>
+<table>
+  <tr><th></th><th>XRAI (eXplanation with Ranked Area Integrals)</th><th>TCAV (Testing with Concept Activation Vectors)</th></tr>
+  <tr><td>Question it answers</td><td>"Which <em>regions</em> of this image drove this prediction?" (local)</td><td>"How much does a human-defined <em>concept</em> drive this class across many inputs?" (global)</td></tr>
+  <tr><td>How it works</td><td>1. Split the image into segments (over-segmentation at several scales). 2. Compute Integrated Gradients pixel attributions, with both a black and a white baseline. 3. Sum the attributions inside each segment and rank segments, merging them into larger regions by importance.</td><td>1. Collect example images of a concept (e.g. "stripes") and random counter-examples. 2. Train a linear classifier on one layer's activations to separate them; the vector orthogonal to its boundary is the <strong>concept activation vector (CAV)</strong>. 3. For inputs of a class (e.g. "zebra"), measure whether moving along the CAV increases the class score (directional derivative). 4. <strong>TCAV score</strong> = the share of inputs where it does. Repeat with several random sets and test for statistical significance.</td></tr>
+  <tr><td>Output</td><td>Heat map of ranked regions; show the top 10–30% to highlight what matters</td><td>A score from 0 to 1 per concept and class, with a significance test</td></tr>
+  <tr><td>Needs</td><td>A differentiable image model; on Agent Platform: <code>xrai_attribution</code> with <code>step_count</code>, optional SmoothGrad</td><td>Access to internal activations and gradients of a neural network, plus labelled concept examples. Open-source research method, not an Agent Platform Explainable AI option</td></tr>
+  <tr><td>Good for</td><td>Natural images (photos): readable region outlines</td><td>Auditing for unwanted concepts (does "doctor" depend on "male"? does a diagnosis rely on a ruler in the photo?), using vocabulary domain experts understand</td></tr>
+  <tr><td>Limits</td><td>Images only; slower than Integrated Gradients; regions follow segmentation boundaries</td><td>Only tests concepts you thought to define; results depend on the chosen layer and concept examples</td></tr>
+</table>
+<div class="note"><strong>XRAI or Integrated Gradients for images?</strong> Google's guidance: <strong>XRAI for natural images</strong> (photos with objects and regions). For <strong>low-contrast images</strong> such as X-rays, or when you need pixel-level detail, <strong>Integrated Gradients</strong> pixel attributions are often more useful. Both need a differentiable model.</div>
+
 <h4>Shapley values in depth</h4>
 <p>Shapley values come from cooperative game theory. The features are "players", the prediction is the "payout", and each feature's Shapley value is its average marginal contribution: how much the prediction changes when that feature joins, averaged over every possible order of joining. A feature that is absent takes a <strong>baseline</strong> (background) value.</p>
 <pre><code>φ_i = Σ over subsets S not containing i of  |S|! (n − |S| − 1)! / n!  ×  [ f(S ∪ {i}) − f(S) ]
@@ -697,7 +709,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (50 questions)</h2>
+<h2 id="quiz">12. Practice quiz (52 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -804,7 +816,9 @@ const questions = [
   { q: "A team has per-prediction Integrated Gradients attributions for a neural network and needs a global feature ranking for a model review. What's the standard approach?", opts: ["Use the attributions of the single most confident prediction", "Switch to tree gain-based importance", "Average the absolute attributions per feature over a representative sample", "Sum the raw signed attributions over all rows"], a: 2, why: "Aggregating absolute local attributions over a representative sample gives a global ranking; signed sums let positive and negative effects cancel." },
   { q: "Which property guarantees that a prediction's Shapley values add up to the difference between that prediction and the baseline prediction?", opts: ["Symmetry", "Efficiency (completeness)", "Dummy", "Monotonicity"], a: 1, why: "Efficiency means the attributions fully account for prediction minus baseline." },
   { q: "A team needs exact Shapley values quickly for a large XGBoost model in a notebook. Which variant fits?", opts: ["KernelSHAP with many samples", "Integrated Gradients", "LIME", "TreeSHAP"], a: 3, why: "TreeSHAP uses the tree structure to compute exact Shapley values in polynomial time." },
-  { q: "A regulator requires the entire credit model to be fully auditable, with explanations that exactly match the model's logic. Which approach best fits?", opts: ["An intrinsically interpretable model such as a scorecard-style logistic regression or small tree", "A deep network with LIME explanations", "A boosted ensemble with a global surrogate tree", "A deep network with attention visualizations"], a: 0, why: "Post-hoc explanations approximate a model; an intrinsically interpretable model's structure is the explanation." }
+  { q: "A regulator requires the entire credit model to be fully auditable, with explanations that exactly match the model's logic. Which approach best fits?", opts: ["An intrinsically interpretable model such as a scorecard-style logistic regression or small tree", "A deep network with LIME explanations", "A boosted ensemble with a global surrogate tree", "A deep network with attention visualizations"], a: 0, why: "Post-hoc explanations approximate a model; an intrinsically interpretable model's structure is the explanation." },
+  { q: "A dermatology image model may be relying on the presence of a ruler in photos rather than the lesion itself. Domain experts want to test that concept across many images. Which technique fits?", opts: ["XRAI on one image", "Permutation importance", "TCAV with a 'ruler' concept set and random counter-examples", "Sampled Shapley on pixel values"], a: 2, why: "TCAV measures how sensitive a class is to a human-defined concept across many inputs, with a significance test." },
+  { q: "Which explanation method on Agent Platform is recommended for natural photos, and what's preferred for low-contrast X-ray images?", opts: ["XRAI for natural images; Integrated Gradients pixel attributions for low-contrast images", "Sampled Shapley for both", "Integrated Gradients for natural images; XRAI for X-rays", "TCAV for both"], a: 0, why: "XRAI's region outlines read well on natural images; pixel-level Integrated Gradients often works better for low-contrast images." }
 ];
 
 const scenarios = [
@@ -901,7 +915,10 @@ const cheat = [
   ["Shapley properties", "Efficiency, symmetry, dummy, additivity"],
   ["KernelSHAP", "Model-agnostic SHAP via weighted linear regression on sampled coalitions"],
   ["Fidelity (of an explanation)", "How closely it matches the model's actual behaviour"],
-  ["Rashomon effect", "Equally accurate models with very different explanations"]
+  ["Rashomon effect", "Equally accurate models with very different explanations"],
+  ["XRAI steps", "Segment image, Integrated Gradients (black + white baselines), rank regions"],
+  ["Concept activation vector (CAV)", "Direction in a layer's activations separating concept examples from random ones"],
+  ["TCAV score", "Share of a class's inputs whose score rises along the concept direction"]
 ];
 
 const cards = [
@@ -956,7 +973,9 @@ const cards = [
   ["Hybrid global technique", "Aggregate local explanations (mean |SHAP| or |IG|)"],
   ["Shapley value is relative to…", "The baseline (background) prediction"],
   ["Exact, fast Shapley for trees", "TreeSHAP"],
-  ["Post-hoc vs intrinsic: which is exact?", "Intrinsic; post-hoc approximates"]
+  ["Post-hoc vs intrinsic: which is exact?", "Intrinsic; post-hoc approximates"],
+  ["Test whether a class relies on a human concept", "TCAV"],
+  ["Low-contrast images (X-rays): XRAI or IG?", "Integrated Gradients (pixel-level)"]
 ];
 
 const examGotchas = [
