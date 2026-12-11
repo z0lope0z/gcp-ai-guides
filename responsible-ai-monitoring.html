@@ -91,7 +91,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (52 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (53 questions)</a></li>
   </ol>
 </nav>
 
@@ -175,6 +175,26 @@
   <tr><td>Limits</td><td>Images only; slower than Integrated Gradients; regions follow segmentation boundaries</td><td>Only tests concepts you thought to define; results depend on the chosen layer and concept examples</td></tr>
 </table>
 <div class="note"><strong>XRAI or Integrated Gradients for images?</strong> Google's guidance: <strong>XRAI for natural images</strong> (photos with objects and regions). For <strong>low-contrast images</strong> such as X-rays, or when you need pixel-level detail, <strong>Integrated Gradients</strong> pixel attributions are often more useful. Both need a differentiable model.</div>
+
+<h4>Automatic concept-based explanations (ACE)</h4>
+<p>TCAV's weakness is that a person has to think of each concept and collect examples for it, so it only finds the concepts you suspected. <strong>ACE</strong> (from Google researchers) <strong>discovers concepts automatically</strong> and then scores them with TCAV.</p>
+<ol>
+  <li><strong>Segment:</strong> split images of one class (say "police van") into segments at several resolutions, from small textures to whole parts.</li>
+  <li><strong>Embed:</strong> resize each segment and pass it through the network; take its activations at a chosen layer.</li>
+  <li><strong>Cluster:</strong> group similar segments in activation space (for example with k-means). Each cluster is a candidate concept, such as "wheels", "police lettering" or "asphalt". Remove outliers so each concept is coherent.</li>
+  <li><strong>Score:</strong> compute a TCAV score for each discovered concept against the class, with significance tests against random sets.</li>
+  <li><strong>Review:</strong> show people the example segments of the top concepts so they can name them and judge whether the model's reliance makes sense.</li>
+</ol>
+<table>
+  <tr><th></th><th>TCAV</th><th>ACE</th></tr>
+  <tr><td>Where concepts come from</td><td>A person defines them with labelled example sets</td><td>Discovered automatically by segmenting and clustering</td></tr>
+  <tr><td>Finds unexpected concepts?</td><td>No: only tests what you thought to ask</td><td>Yes: can surface surprises, such as background or watermark patches</td></tr>
+  <tr><td>Scoring</td><td>TCAV score with significance testing</td><td>Same TCAV scoring on the discovered concepts</td></tr>
+  <tr><td>Human effort</td><td>Collecting concept examples up front</td><td>Naming and checking discovered clusters afterwards</td></tr>
+  <tr><td>Scope</td><td>Global, neural networks</td><td>Global, mostly image neural networks</td></tr>
+</table>
+<div class="warn"><strong>Limits.</strong> ACE concepts depend on the segmentation method and clustering, can be incoherent or duplicate one another, and are mostly demonstrated on images. Like TCAV, it's an open-source research method rather than an Agent Platform Explainable AI option. A related extension, <strong>ConceptSHAP</strong>, measures how <em>complete</em> a set of discovered concepts is in explaining predictions.</div>
+<div class="mn"><strong>Memory hook: "TCAV tests the concepts you name; ACE finds the concepts you didn't."</strong></div>
 
 <h4>Shapley values in depth</h4>
 <p>Shapley values come from cooperative game theory. The features are "players", the prediction is the "payout", and each feature's Shapley value is its average marginal contribution: how much the prediction changes when that feature joins, averaged over every possible order of joining. A feature that is absent takes a <strong>baseline</strong> (background) value.</p>
@@ -706,10 +726,11 @@ details.smp .smp-read { margin:0 14px 12px; }
 <li><strong>Monitor operations too</strong>: latency, errors, cost, quota.</li>
 <li><strong>MinDiff closes group gaps; CLP pairs term-swapped twins</strong>; both need retraining, neither needs the sensitive attribute at serving.</li>
 <li><strong>Gradients for nets, Shapley for trees</strong>; local explains one prediction, not the model; attributions depend on the baseline.</li>
+<li><strong>TCAV tests concepts you name; ACE discovers them</strong>; both are open-source research methods, not Agent Platform Explainable AI options.</li>
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (52 questions)</h2>
+<h2 id="quiz">12. Practice quiz (53 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -763,7 +784,8 @@ const traps = [
   "<strong>Least-privilege identities per agent tool.</strong>",
   "<strong>Monitor operations too</strong>: latency, errors, cost, quota.",
   "<strong>MinDiff closes group gaps; CLP pairs term-swapped twins</strong>; both need retraining, neither needs the sensitive attribute at serving.",
-  "<strong>Gradients for nets, Shapley for trees</strong>; local explains one prediction, not the model; attributions depend on the baseline."
+  "<strong>Gradients for nets, Shapley for trees</strong>; local explains one prediction, not the model; attributions depend on the baseline.",
+  "<strong>TCAV tests concepts you name; ACE discovers them</strong>; both are open-source research methods, not Agent Platform Explainable AI options."
 ];
 
 const questions = [
@@ -818,7 +840,8 @@ const questions = [
   { q: "A team needs exact Shapley values quickly for a large XGBoost model in a notebook. Which variant fits?", opts: ["KernelSHAP with many samples", "Integrated Gradients", "LIME", "TreeSHAP"], a: 3, why: "TreeSHAP uses the tree structure to compute exact Shapley values in polynomial time." },
   { q: "A regulator requires the entire credit model to be fully auditable, with explanations that exactly match the model's logic. Which approach best fits?", opts: ["An intrinsically interpretable model such as a scorecard-style logistic regression or small tree", "A deep network with LIME explanations", "A boosted ensemble with a global surrogate tree", "A deep network with attention visualizations"], a: 0, why: "Post-hoc explanations approximate a model; an intrinsically interpretable model's structure is the explanation." },
   { q: "A dermatology image model may be relying on the presence of a ruler in photos rather than the lesion itself. Domain experts want to test that concept across many images. Which technique fits?", opts: ["XRAI on one image", "Permutation importance", "TCAV with a 'ruler' concept set and random counter-examples", "Sampled Shapley on pixel values"], a: 2, why: "TCAV measures how sensitive a class is to a human-defined concept across many inputs, with a significance test." },
-  { q: "Which explanation method on Agent Platform is recommended for natural photos, and what's preferred for low-contrast X-ray images?", opts: ["XRAI for natural images; Integrated Gradients pixel attributions for low-contrast images", "Sampled Shapley for both", "Integrated Gradients for natural images; XRAI for X-rays", "TCAV for both"], a: 0, why: "XRAI's region outlines read well on natural images; pixel-level Integrated Gradients often works better for low-contrast images." }
+  { q: "Which explanation method on Agent Platform is recommended for natural photos, and what's preferred for low-contrast X-ray images?", opts: ["XRAI for natural images; Integrated Gradients pixel attributions for low-contrast images", "Sampled Shapley for both", "Integrated Gradients for natural images; XRAI for X-rays", "TCAV for both"], a: 0, why: "XRAI's region outlines read well on natural images; pixel-level Integrated Gradients often works better for low-contrast images." },
+  { q: "Auditors want to find which visual concepts an image classifier relies on, without deciding in advance which concepts to test. Which technique fits?", opts: ["TCAV with hand-collected concept sets", "Permutation importance on pixels", "Grad-CAM on one image", "Automatic concept-based explanations (ACE), which segment and cluster image patches into concepts and score them with TCAV"], a: 3, why: "ACE discovers concepts automatically, so it can surface ones nobody thought to test." }
 ];
 
 const scenarios = [
@@ -918,7 +941,9 @@ const cheat = [
   ["Rashomon effect", "Equally accurate models with very different explanations"],
   ["XRAI steps", "Segment image, Integrated Gradients (black + white baselines), rank regions"],
   ["Concept activation vector (CAV)", "Direction in a layer's activations separating concept examples from random ones"],
-  ["TCAV score", "Share of a class's inputs whose score rises along the concept direction"]
+  ["TCAV score", "Share of a class's inputs whose score rises along the concept direction"],
+  ["Automatic concept-based explanations (ACE)", "Segment images, cluster patch activations into concepts, score with TCAV"],
+  ["ConceptSHAP", "Measures how completely a set of concepts explains predictions"]
 ];
 
 const cards = [
@@ -975,7 +1000,8 @@ const cards = [
   ["Exact, fast Shapley for trees", "TreeSHAP"],
   ["Post-hoc vs intrinsic: which is exact?", "Intrinsic; post-hoc approximates"],
   ["Test whether a class relies on a human concept", "TCAV"],
-  ["Low-contrast images (X-rays): XRAI or IG?", "Integrated Gradients (pixel-level)"]
+  ["Low-contrast images (X-rays): XRAI or IG?", "Integrated Gradients (pixel-level)"],
+  ["TCAV vs ACE", "Concepts you define vs concepts discovered automatically"]
 ];
 
 const examGotchas = [
