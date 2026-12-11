@@ -75,7 +75,7 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Section 2 · 2.1–2.3</span></div>
 <h1>Data tools, Feature Store, notebooks and experiment tracking</h1>
-<p class="subtitle">Section 2 on Google Cloud: where each kind of data lives, choosing BigQuery, Dataflow, Spark or pandas for preprocessing, validating data with TensorFlow Data Validation, the BigQuery-backed Feature Store, protecting PII, Workbench vs Colab Enterprise and their security, and tracking experiments, artifacts and lineage.</p>
+<p class="subtitle">Section 2 on Google Cloud: where each kind of data lives, choosing BigQuery, Dataflow, Spark or pandas for preprocessing, validating data with TensorFlow Data Validation, the BigQuery-backed Feature Store, protecting PII (de-identification methods from redaction to differential privacy, with a try-it demo), Workbench vs Colab Enterprise and their security, and tracking experiments, artifacts and lineage.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
@@ -94,7 +94,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (26 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (30 questions)</a></li>
   </ol>
 </nav>
 
@@ -261,6 +261,80 @@ point-in-time join with labels                               FetchFeatureValues(
 </table>
 <div class="warn">Dropping the "name" column isn't de-identification: free text, IDs and combinations of quasi-identifiers (ZIP code, birth date, gender) still identify people. Use Sensitive Data Protection to find and transform them.</div>
 
+<h3 id="deid">De-identification methods for ML data</h3>
+<p>Before choosing a method, sort the columns into three kinds:</p>
+<table>
+  <tr><th>Kind</th><th>Examples</th><th>Usual treatment</th></tr>
+  <tr><td><strong>Direct identifiers</strong></td><td>Name, email, phone, card number, national ID, account number</td><td>Remove, replace or tokenize. The model rarely needs the real value</td></tr>
+  <tr><td><strong>Quasi-identifiers</strong></td><td>Birth date, ZIP code, gender, job title, exact salary</td><td>Harmless alone, identifying in combination (ZIP + birth date + gender identifies most people). Generalize with bucketing or date shifting</td></tr>
+  <tr><td><strong>Sensitive attributes</strong></td><td>Diagnosis, income, religion</td><td>Often the thing being modelled. Protect access, measure re-identification risk, consider perturbation or differential privacy</td></tr>
+</table>
+
+<h4>The methods</h4>
+<table>
+  <tr><th>Method</th><th>What it does</th><th>Example</th><th>Sensitive Data Protection transformation</th></tr>
+  <tr><td><strong>Redaction</strong></td><td>Deletes the sensitive value entirely</td><td>"Call Maria at 415-555-0134" → "Call  at "</td><td><code>RedactConfig</code></td></tr>
+  <tr><td><strong>Replacement</strong></td><td>Swaps the value for a fixed value, the name of its type, or a random value from a list</td><td>"Call [PERSON_NAME] at [PHONE_NUMBER]"</td><td><code>ReplaceValueConfig</code>, <code>ReplaceWithInfoTypeConfig</code>, <code>ReplaceDictionaryConfig</code></td></tr>
+  <tr><td><strong>Masking</strong></td><td>Hides some or all characters with a mask character</td><td>4111 1111 1111 1234 → **** **** **** 1234</td><td><code>CharacterMaskConfig</code> (mask character, how many, from which end, characters to skip)</td></tr>
+  <tr><td><strong>Tokenization</strong> (pseudonymization)</td><td>Replaces the value with a consistent surrogate token: the same input always gives the same token</td><td>maria@example.com → TOKEN(9f3a61c2) in every table</td><td><code>CryptoHashConfig</code> (keyed hash, one-way), <code>CryptoDeterministicConfig</code> (AES-SIV, reversible with the key), <code>CryptoReplaceFfxFpeConfig</code> (format-preserving encryption, reversible)</td></tr>
+  <tr><td><strong>Bucketing</strong> (generalization)</td><td>Replaces exact values with ranges or coarser categories</td><td>Age 37 → 30–39; salary 84,250 → 80k–90k; ZIP 94107 → 941**</td><td><code>FixedSizeBucketingConfig</code>, <code>BucketingConfig</code> (custom ranges), <code>TimePartConfig</code> (keep only the year or month)</td></tr>
+  <tr><td><strong>Date shifting</strong></td><td>Moves all of one person's dates by the same random number of days</td><td>Admitted 3 Feb, discharged 9 Feb → 21 Jan and 27 Jan. Still a 6-day stay</td><td><code>DateShiftConfig</code> (shift range, a context field such as patient ID so the shift is consistent per person, and an optional key)</td></tr>
+  <tr><td><strong>Data perturbation</strong></td><td>Adds random noise to values, or swaps values between records, so individual values are wrong but distributions stay roughly right</td><td>Salary 84,250 → 86,010; age 37 → 36</td><td>No single primitive; done in your own preprocessing (date shifting is a form of it)</td></tr>
+  <tr><td><strong>Differential privacy</strong></td><td>Noise <em>calibrated</em> to a privacy budget ε, giving a formal guarantee about any one person's influence</td><td>"1,240 customers in 941**" → "1,237"</td><td>Not an SDP transformation: BigQuery differential privacy queries for statistics, <a href="responsible-ai-monitoring.html#privacy">DP-SGD</a> for model training</td></tr>
+</table>
+
+<h4>What each method costs an ML model</h4>
+<table>
+  <tr><th>Method</th><th>Reversible?</th><th>Keeps joins and per-entity counts?</th><th>ML signal left</th><th>Good for</th></tr>
+  <tr><td>Redaction</td><td>No</td><td>No</td><td>None for that value</td><td>PII inside free text that the model doesn't need</td></tr>
+  <tr><td>Replacement with infoType</td><td>No</td><td>No</td><td>Keeps "a phone number was here", which is useful context for language models</td><td>Training NLP models on tickets, chats and notes</td></tr>
+  <tr><td>Masking</td><td>No</td><td>Partly (the last 4 digits can collide)</td><td>Low</td><td>Showing data to people, such as support agents. Rarely the best choice for training</td></tr>
+  <tr><td>Tokenization: keyed hash</td><td>No</td><td><strong>Yes</strong></td><td>Keeps identity as a join key and for counts per customer</td><td>Customer or patient IDs shared across tables</td></tr>
+  <tr><td>Tokenization: deterministic encryption or FPE</td><td><strong>Yes</strong>, with the key (store it in Cloud KMS)</td><td><strong>Yes</strong></td><td>Same as hashing; FPE also keeps the length and format so schemas and validators still pass</td><td>When the business must later re-identify, for example to contact a customer the model flagged</td></tr>
+  <tr><td>Bucketing</td><td>No</td><td>Not applicable</td><td>Coarser but often still predictive (age band, region)</td><td>Quasi-identifiers; raising k-anonymity</td></tr>
+  <tr><td>Date shifting</td><td>Only with the key</td><td>Yes, consistently per person</td><td>Keeps the intervals between one person's events; loses true seasonality, day of week and holidays</td><td>Patient timelines, event sequences</td></tr>
+  <tr><td>Perturbation</td><td>No</td><td>Not applicable</td><td>Approximate distributions; individual values are noisy</td><td>Sharing data for analysis or testing</td></tr>
+  <tr><td>Differential privacy</td><td>No</td><td>Not applicable</td><td>Aggregates or a model, with a formal privacy-accuracy trade-off</td><td>Published statistics; models that mustn't memorize people</td></tr>
+</table>
+<div class="warn"><strong>An unkeyed hash isn't protection.</strong> Phone numbers, card numbers and dates have few enough possible values to hash every one and look up the result. Use a keyed hash or encryption (<code>CryptoHashConfig</code> or <code>CryptoDeterministicConfig</code> with a key wrapped by Cloud KMS), and keep the key away from the people who use the data.</div>
+
+<h4>Measuring re-identification risk</h4>
+<ul>
+  <li><strong>k-anonymity</strong>: every combination of quasi-identifier values is shared by at least k records, so each person hides in a crowd of k. Bucketing and suppressing rare rows raise k.</li>
+  <li><strong>l-diversity</strong>: each of those groups also contains at least l different sensitive values. Without it, a group of 20 people who all have the same diagnosis still reveals that diagnosis (the homogeneity attack).</li>
+  <li><strong>k-map</strong> and <strong>δ-presence</strong>: estimate risk against a larger reference population, for when your table is a sample.</li>
+  <li>Sensitive Data Protection's <strong>risk analysis</strong> jobs compute these on BigQuery tables. Run them on the de-identified output, not only the input.</li>
+</ul>
+
+<h4>A de-identification pipeline on Google Cloud</h4>
+<ol>
+  <li><strong>Discover</strong>: Sensitive Data Protection discovery profiles BigQuery and Cloud Storage and flags columns and files containing infoTypes (EMAIL_ADDRESS, PHONE_NUMBER, CREDIT_CARD_NUMBER, PERSON_NAME and so on).</li>
+  <li><strong>Inspect</strong>: an <em>inspection template</em> defines which infoTypes to look for and at what likelihood. Free text needs inspection; structured columns can be transformed by name.</li>
+  <li><strong>De-identify</strong>: a <em>de-identification template</em> maps each infoType or column to a transformation from the table above. Run it as a de-identification job over BigQuery or Cloud Storage, in Dataflow for streaming or large batches, or with the <code>deidentify</code> API inline.</li>
+  <li><strong>Measure</strong>: run k-anonymity or l-diversity risk analysis on the output.</li>
+  <li><strong>Control access</strong>: train from the de-identified copy with a service account that can't read the raw data. Add policy tags with dynamic data masking for people who query the raw tables, and keep crypto keys in Cloud KMS under separate IAM.</li>
+</ol>
+<div class="mn"><strong>Don't need it? Redact. Need the context? Replace with the type. Need joins? Tokenize. Need it back? Use deterministic encryption or FPE. Quasi-identifier? Bucket it. Timeline? Shift dates. Statistics? Perturb, or use DP for a guarantee.</strong></div>
+
+<h4>Try it: every method on one record</h4>
+<p>Edit the record and see what each method produces. The tokens and format-preserving digits here come from a simple keyed hash, for illustration only. Sensitive Data Protection uses HMAC-SHA-256, AES-SIV and FFX encryption with a key from Cloud KMS. Change the secret key and every token changes, but tokens stay consistent within one key.</p>
+<div class="card">
+  <div class="tool">
+    <label>Name<input id="diName" type="text" value="Maria Santos"></label>
+    <label>Phone<input id="diPhone" type="text" value="415-555-0134"></label>
+    <label>Card number<input id="diCard" type="text" value="4111 1111 1111 1234"></label>
+    <label>Email<input id="diEmail" type="text" value="maria.santos@example.com"></label>
+    <label>Age<input id="diAge" type="number" min="0" value="37"></label>
+    <label>ZIP code<input id="diZip" type="text" value="94107"></label>
+    <label>Salary<input id="diSal" type="number" min="0" value="84250"></label>
+    <label>Admitted<input id="diAdm" type="date" value="2026-02-03"></label>
+    <label>Discharged<input id="diDis" type="date" value="2026-02-09"></label>
+    <label>Secret key<input id="diKey" type="text" value="kms-wrapped-key-1"></label>
+    <label>DP epsilon (for the count)<input id="diEps" type="number" min="0.01" step="0.1" value="1"></label>
+  </div>
+  <div class="outbox mono" id="diOut"></div>
+</div>
+
 <!-- ============================================================ -->
 <h2 id="notebooks">6. Prototyping in notebooks</h2>
 <table>
@@ -357,6 +431,7 @@ aiplatform.get_experiment_df()        # compare runs as a DataFrame</code></pre>
 <!-- ============================================================ -->
 <h2 id="traps">14. Common gotchas in one list</h2>
 <div class="key"><ol>
+<li><strong>An unkeyed hash of phone numbers or card numbers is reversible by lookup</strong>; tokenize with a keyed hash or encryption, and use deterministic encryption or FPE only when you must re-identify.</li>
 <li><strong>Dataflow for big batch and streaming with one codebase; Dataproc for existing Spark.</strong></li>
 <li><strong>Feature Store is BigQuery-native now</strong>: offline in BigQuery, online via feature views.</li>
 <li><strong>Point-in-time joins prevent leakage</strong> in training sets built from feature history.</li>
@@ -373,7 +448,7 @@ aiplatform.get_experiment_df()        # compare runs as a DataFrame</code></pre>
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">15. Practice quiz (26 questions)</h2>
+<h2 id="quiz">15. Practice quiz (30 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -415,7 +490,8 @@ const traps = [
   "<strong>Many tiny files starve GPUs</strong>; shard and prefetch.",
   "<strong>Co-locate data and compute</strong> by region.",
   "<strong>An inferred schema is a draft</strong>; review it, then update it deliberately.",
-  "<strong>Skew and drift checks are off by default</strong>; set a comparator threshold per feature (L-infinity for categorical, Jensen-Shannon for numeric)."
+  "<strong>Skew and drift checks are off by default</strong>; set a comparator threshold per feature (L-infinity for categorical, Jensen-Shannon for numeric).",
+  "<strong>An unkeyed hash of phone numbers or card numbers is reversible by lookup</strong>; tokenize with a keyed hash or encryption, and use deterministic encryption or FPE only when you must re-identify."
 ];
 
 const questions = [
@@ -444,7 +520,11 @@ const questions = [
   { q: "Which TFDV setting detects that the share of each payment_type value at serving differs from training?", opts: ["min_domain_mass", "drift_comparator.jensen_shannon_divergence", "not_in_environment", "skew_comparator.infinity_norm.threshold on payment_type"], a: 3, why: "Skew compares training with serving; L-infinity is the distance used for categorical features." },
   { q: "Day-to-day changes in a numeric feature's distribution need to be flagged. Which configuration fits?", opts: ["skew_comparator with L-infinity", "drift_comparator with a Jensen-Shannon divergence threshold, validated with previous_statistics", "A string domain", "infer_schema on every run"], a: 1, why: "Drift compares consecutive spans; Jensen-Shannon divergence suits numeric features." },
   { q: "Statistics for 2 TB of TFRecords must be computed with TFDV. How?", opts: ["Load it into a pandas DataFrame on a large Workbench VM", "Sample 1,000 rows", "Pass Beam pipeline options so generate_statistics_from_tfrecord runs on Dataflow", "Use Cloud Functions"], a: 2, why: "TFDV is built on Apache Beam and scales out on Dataflow." },
-  { q: "Serving computes a feature with different code from training, so the same example gets different values. TFDV summary statistics look identical. What's this, and the fix?", opts: ["Feature skew; share one transformation for training and serving (for example TensorFlow Transform)", "Schema skew; add an environment", "Drift; lower the threshold", "Concept drift; retrain daily"], a: 0, why: "Feature skew is per-example and can hide in matching aggregate statistics; a shared transform removes the cause." }
+  { q: "Serving computes a feature with different code from training, so the same example gets different values. TFDV summary statistics look identical. What's this, and the fix?", opts: ["Feature skew; share one transformation for training and serving (for example TensorFlow Transform)", "Schema skew; add an environment", "Drift; lower the threshold", "Concept drift; retrain daily"], a: 0, why: "Feature skew is per-example and can hide in matching aggregate statistics; a shared transform removes the cause." },
+  {"q":"A churn model needs to join three tables on customer email and count purchases per customer, but data scientists must never see real emails. Which transformation fits best?","opts":["Redact the email column","Mask all but the domain","Tokenize the email with a keyed hash (or deterministic encryption) so the same email always maps to the same token","Bucket emails by domain"],"a":2,"why":"Consistent tokens preserve joins and per-customer counts without exposing the value."},
+  {"q":"A hospital wants to train on admission timelines, keeping the number of days between each patient's events, while hiding real dates. What should it use?","opts":["Date shifting with a consistent random shift per patient","Redact all dates","Replace dates with [DATE]","Mask the day digits"],"a":0,"why":"Shifting all of a patient's dates by the same amount preserves intervals while hiding true dates."},
+  {"q":"After de-identification, every combination of age band, ZIP prefix and gender in a dataset is shared by at least 25 rows, but one group's rows all have the same diagnosis. Which property is missing?","opts":["k-anonymity","Format preservation","Referential integrity","l-diversity"],"a":3,"why":"k-anonymity holds (k = 25), but without diverse sensitive values within each group the diagnosis is still revealed."},
+  {"q":"Fraud analysts must be able to recover the real card number for cases a model flags, while training data contains no real card numbers and schema validators still expect 16 digits. What fits?","opts":["Redaction","Format-preserving encryption with a key in Cloud KMS","An unkeyed SHA-256 hash","Bucketing"],"a":1,"why":"FPE is reversible with the key and keeps the length and format."}
 ];
 
 const scenarios = [
@@ -502,7 +582,19 @@ const cheat = [
   ["Schema environments", "Features allowed only in TRAINING or SERVING (e.g. the label)"],
   ["min_domain_mass", "Share of values that must be in the domain; tolerates a few new values"],
   ["Schema / distribution / feature skew", "Schema mismatch / different distributions / different values for the same example"],
-  ["StatisticsGen, SchemaGen, ExampleValidator", "TFX components that run TFDV in a pipeline"]
+  ["StatisticsGen, SchemaGen, ExampleValidator", "TFX components that run TFDV in a pipeline"],
+  ["Redaction (RedactConfig)","Delete the sensitive value"],
+  ["Replacement (ReplaceWithInfoTypeConfig)","Swap the value for [EMAIL_ADDRESS] etc.; keeps context for NLP"],
+  ["Masking (CharacterMaskConfig)","Hide characters, e.g. **** **** **** 1234"],
+  ["CryptoHashConfig","Keyed one-way hash token: consistent, not reversible"],
+  ["CryptoDeterministicConfig","AES-SIV token: consistent and reversible with the key"],
+  ["CryptoReplaceFfxFpeConfig","Format-preserving encryption: same length and format, reversible"],
+  ["Bucketing (FixedSizeBucketingConfig / BucketingConfig)","Generalize values into ranges"],
+  ["DateShiftConfig","Shift a person's dates by one random amount; intervals kept"],
+  ["Data perturbation","Noise or swaps on values; no formal guarantee"],
+  ["Quasi-identifier","ZIP, birth date, gender: identifying in combination"],
+  ["k-anonymity / l-diversity","Each quasi-identifier group has at least k rows / l distinct sensitive values"],
+  ["De-identification template","Reusable SDP mapping of infoTypes or columns to transformations"]
 ];
 
 const cards = [
@@ -528,7 +620,13 @@ const cards = [
   ["Categorical distance in TFDV", "L-infinity"],
   ["Numeric distance in TFDV", "Jensen-Shannon divergence"],
   ["Label missing at serving reported as anomaly", "Schema environments"],
-  ["Skew TFDV statistics can't see", "Feature skew (per-example)"]
+  ["Skew TFDV statistics can't see", "Feature skew (per-example)"],
+  ["De-identify but keep joins","Tokenization (keyed hash or deterministic encryption)"],
+  ["De-identify but recover later","Deterministic encryption or FPE with a KMS key"],
+  ["Hide dates, keep intervals","Date shifting per person"],
+  ["Generalize quasi-identifiers","Bucketing"],
+  ["PII in free text for an NLP model","Replace with infoType"],
+  ["Same-diagnosis group despite k = 25","Missing l-diversity"]
 ];
 
 const examGotchas = [
@@ -559,7 +657,9 @@ const drill = [
   { s: "An auditor asks which dataset version and pipeline run produced the model that is serving now.", o: "Compare runs in the Experiments table.", ok: false, why: "Experiments compares parameters and metrics. Lineage from data to model lives in ML Metadata, linked from Model Registry and the pipeline run." },
   { s: "Find out why training loss stopped improving at epoch 12 in one run.", o: "Open the run in Agent Platform TensorBoard and inspect its loss curves and profile.", ok: true, why: "TensorBoard is the tool for training curves and performance profiles." },
   { s: "A valid new product category started appearing and the TFDV check now fails every run.", o: "Add the category to the schema domain, review the change and commit the updated schema.", ok: true, why: "The data is correct; the schema was out of date. Updating it deliberately keeps validation meaningful." },
-  { s: "Detect that the share of each device_type value at serving has moved away from training.", o: "Set a drift_comparator on device_type and validate with previous_statistics.", ok: false, why: "Training vs serving is skew: set skew_comparator and pass serving_statistics. Drift compares consecutive spans." }
+  { s: "Detect that the share of each device_type value at serving has moved away from training.", o: "Set a drift_comparator on device_type and validate with previous_statistics.", ok: false, why: "Training vs serving is skew: set skew_comparator and pass serving_statistics. Drift compares consecutive spans." },
+  {"s":"Card numbers are hashed with plain SHA-256 before training, and the team calls the data anonymized.","o":"Accept it: hashes can't be reversed.","ok":false,"why":"Card numbers have a small enough value space to hash every candidate and look them up. Use a keyed hash or encryption with the key in Cloud KMS."},
+  {"s":"Support tickets with names and phone numbers will fine-tune a classifier that doesn't need those values.","o":"Inspect with Sensitive Data Protection and replace each finding with its infoType before training.","ok":true,"why":"The model keeps the context that a name or number was present, without the values."}
 ];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -651,6 +751,55 @@ function validate() {
 }
 ["vB", "vS", "vT", "vM", "vP", "vO"].forEach(id => { $(id).addEventListener("input", validate); $(id).addEventListener("change", validate); });
 validate();
+
+function deid() {
+  const v = id => $(id).value.trim();
+  const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; };
+  const rng = seed => () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const name = v("diName"), phone = v("diPhone"), card = v("diCard"), email = v("diEmail"), zip = v("diZip"), key = v("diKey");
+  const age = num("diAge", 0), sal = num("diSal", 0), eps = Math.max(0.01, num("diEps", 1));
+  const tok = s => "TOKEN(" + fnv(key + "|" + s).toString(16).padStart(8, "0") + ")";
+  const fpe = s => { const g = rng(fnv(key + "|fpe|" + s)); return s.replace(/\d/g, () => String(Math.floor(g() * 10))); };
+  const note = name + " called from " + phone + " about card " + card;
+  const strip = (s, xs, rep) => xs.filter(Boolean).reduce((a, x, i) => a.split(x).join(rep[i]), s);
+  const nDig = (card.match(/\d/g) || []).length; let seen = 0;
+  const maskCard = card.replace(/\d/g, d => (++seen <= nDig - 4 ? "*" : d));
+  const at = email.indexOf("@"), maskEmail = at > 0 ? email[0] + email.slice(1, at).replace(/[^.]/g, "*") + email.slice(at) : email.replace(/./g, "*");
+  const lo = Math.floor(age / 10) * 10, sLo = Math.floor(sal / 10000) * 10;
+  const day = s => { const d = new Date(s + "T00:00:00Z"); return isNaN(d) ? null : d; };
+  const adm = day(v("diAdm")), dis = day(v("diDis"));
+  let shift = Math.floor(rng(fnv(key + "|shift|" + name))() * 61) - 30; if (shift === 0) shift = 7;
+  const iso = (d, k) => new Date(d.getTime() + k * 86400000).toISOString().slice(0, 10);
+  const r = rng(fnv(key + "|perturb|" + name));
+  const pSal = Math.round(sal * (1 + (r() * 2 - 1) * 0.05) / 10) * 10, pAge = Math.max(0, Math.round(age + (r() * 4 - 2)));
+  const u = rng(fnv(key + "|dp|" + zip + eps))() - 0.5, b = 1 / eps;
+  const lap = -b * Math.sign(u) * Math.log(1 - 2 * Math.abs(u)), trueCount = 1240;
+  const L = [
+    "ORIGINAL NOTE     " + note,
+    "",
+    "REDACTION         " + strip(note, [name, phone, card], ["", "", ""]).replace(/\s+/g, " ").trim(),
+    "                  value gone; nothing left to learn from or to leak",
+    "REPLACEMENT       " + strip(note, [name, phone, card], ["[PERSON_NAME]", "[PHONE_NUMBER]", "[CREDIT_CARD_NUMBER]"]),
+    "                  the infoType keeps context for language models",
+    "MASKING           card " + maskCard + "    email " + maskEmail,
+    "                  fine for people reading a screen, little use to a model",
+    "TOKENIZATION      email " + tok(email.toLowerCase()) + "   (keyed hash: same email gives the same token in every table)",
+    "                  card  " + fpe(card) + "   (format-preserving style: same length and format, reversible with the key)",
+    "BUCKETING         age " + age + " -> " + lo + "-" + (lo + 9) + "   salary " + sal + " -> " + sLo + "k-" + (sLo + 10) + "k   ZIP " + zip + " -> " + zip.slice(0, 3) + "**",
+    "                  quasi-identifiers generalized: more people share each value (higher k)"
+  ];
+  if (adm && dis) {
+    const stay = Math.round((dis - adm) / 86400000);
+    L.push("DATE SHIFTING     admitted " + v("diAdm") + " -> " + iso(adm, shift) + "   discharged " + v("diDis") + " -> " + iso(dis, shift) + "   (shift " + (shift > 0 ? "+" : "") + shift + " days for this person)",
+      "                  length of stay still " + stay + " days; real weekday and season are lost");
+  } else L.push("DATE SHIFTING     enter both dates");
+  L.push("PERTURBATION      salary " + sal + " -> " + pSal + "   age " + age + " -> " + pAge,
+    "                  each value is a little wrong; averages over many rows stay close, but there's no formal guarantee",
+    "DIFF. PRIVACY     count of people in ZIP " + zip.slice(0, 3) + "**: true " + trueCount + " -> released " + Math.round(trueCount + lap) + "   (Laplace noise, scale 1/epsilon = " + b.toFixed(2) + ")",
+    "                  a count changes by at most 1 per person, so the noise is small; try epsilon 0.05 to see stronger privacy cost accuracy");
+  $("diOut").textContent = L.join("\n");
+}
+wire([[["diName", "diPhone", "diCard", "diEmail", "diAge", "diZip", "diSal", "diAdm", "diDis", "diKey", "diEps"], deid]]);
 </script>
 </body>
 </html>
