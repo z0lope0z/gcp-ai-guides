@@ -81,7 +81,7 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Section 6 · 6.1, 6.2</span></div>
 <h1>Security, responsible AI, explainability and monitoring</h1>
-<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), responsible AI and fairness, data cards, model cards and the Model Card Toolkit, the What-If Tool, detecting data bias and model bias in pipelines with the managed bias components, Explainable AI and the wider map of interpretability techniques (SHAP, LIME, permutation importance, PDP and ICE, Integrated Gradients, XRAI, Grad-CAM, surrogates, LIT), MinDiff and counterfactual logit pairing, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
+<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), privacy-preserving training (differential privacy, DP-SGD, federated learning), responsible AI and fairness, data cards, model cards and the Model Card Toolkit, the What-If Tool, detecting data bias and model bias in pipelines with the managed bias components, Explainable AI and the wider map of interpretability techniques (SHAP, LIME, permutation importance, PDP and ICE, Integrated Gradients, XRAI, Grad-CAM, surrogates, LIT), MinDiff and counterfactual logit pairing, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
@@ -97,7 +97,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (64 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (68 questions)</a></li>
   </ol>
 </nav>
 
@@ -113,6 +113,134 @@
   <tr><td>Poisoned training data or supply chain</td><td>Data validation, provenance and lineage, trusted base images, Artifact Analysis vulnerability scanning</td></tr>
 </table>
 <div class="mn"><strong>Regex for patterns, SDP for PII, Armor for prompts, filters for harm, VPC-SC for exfiltration.</strong> Pick the narrowest tool that matches the threat in the question.</div>
+
+<h3 id="privacy">Privacy-preserving training: differential privacy, DP-SGD and federated learning</h3>
+<p>Removing names and IDs from the data protects the <em>dataset</em>. It doesn't stop the <em>model</em> leaking. Large models memorize rare examples, and attackers can probe a trained model to learn about the people it was trained on:</p>
+<table>
+  <tr><th>Attack</th><th>What the attacker learns</th></tr>
+  <tr><td>Membership inference</td><td>Whether a specific person's record was in the training set (for example, that someone was in a cancer study)</td></tr>
+  <tr><td>Training-data extraction</td><td>Memorized text such as phone numbers or keys that a language model can be prompted to reproduce</td></tr>
+  <tr><td>Model inversion / attribute inference</td><td>Sensitive attributes reconstructed from a model's outputs</td></tr>
+</table>
+<p>Two techniques address this from different sides. <strong>Differential privacy</strong> limits what the trained model can reveal about any one person. <strong>Federated learning</strong> keeps raw data from being collected in one place at all. They are often combined.</p>
+
+<h4>Differential privacy in one paragraph</h4>
+<p>A training procedure is <strong>(ε, δ)-differentially private</strong> if adding or removing any one person's data changes the probability of any outcome, here the trained model, by at most a factor of e<sup>ε</sup>, apart from a small failure probability δ. In plain terms, the model would look almost the same whether or not you were in the training data, so it can't reveal much about you specifically.</p>
+<ul>
+  <li><strong>ε (epsilon) is the privacy budget.</strong> <em>Smaller ε means stronger privacy</em> and usually lower accuracy. Single-digit values are common in practice; ε near 1 or below is strong.</li>
+  <li><strong>δ (delta)</strong> should be much smaller than 1 / (number of people), for example 1e-5 for 100,000 people.</li>
+  <li>The guarantee is about <strong>individuals</strong>. Population-level patterns, which are the reason for training, can still be learned.</li>
+  <li><strong>Budgets add up</strong>: every training run, every epoch and every tuning trial on the same data spends privacy.</li>
+</ul>
+
+<h4>DP-SGD: differentially private stochastic gradient descent</h4>
+<p><strong>DP-SGD</strong> (Abadi et al., Google, 2016) makes ordinary minibatch training differentially private by changing one step: how the batch gradient is formed.</p>
+<pre><code>For each training step:
+  1. Sample a batch (each example included with probability q = batch_size / N)
+  2. Compute a gradient for EACH example separately (per-example gradients)
+  3. CLIP each one to L2 norm at most C:   g_i = g_i * min(1, C / ||g_i||)
+        no single person can move the model by more than C
+  4. SUM the clipped gradients and ADD Gaussian noise:  sum + N(0, (sigma * C)^2)
+        the noise hides whether any one bounded contribution is there
+  5. Divide by the batch size and take the usual optimizer step
+A privacy accountant (moments accountant / Renyi DP) turns q, sigma, the number
+of steps and delta into the final epsilon for the whole training run.</code></pre>
+<table>
+  <tr><th>Knob</th><th>Name in TensorFlow Privacy</th><th>Effect</th></tr>
+  <tr><td>Clipping norm C</td><td><code>l2_norm_clip</code></td><td>Bounds each example's influence. Too small biases the gradients; too large needs more noise for the same ε</td></tr>
+  <tr><td>Noise multiplier σ</td><td><code>noise_multiplier</code></td><td>More noise gives lower ε (stronger privacy) and lower accuracy</td></tr>
+  <tr><td>Batch size and microbatches</td><td><code>num_microbatches</code></td><td>Larger batches average away more noise. Microbatches trade per-example precision for speed</td></tr>
+  <tr><td>Epochs / steps</td><td>(training loop)</td><td>Each extra pass over the data spends budget, so ε grows with training length</td></tr>
+  <tr><td>Dataset size N</td><td>(data)</td><td>More people means each matters less: the same accuracy at a smaller ε</td></tr>
+</table>
+<pre><code>import tensorflow as tf
+import tensorflow_privacy as tfp
+
+optimizer = tfp.DPKerasSGDOptimizer(
+    l2_norm_clip=1.0,          # C
+    noise_multiplier=1.1,      # sigma
+    num_microbatches=256,      # must divide the batch size
+    learning_rate=0.15)
+
+# The loss must be per example (no reduction) so each one can be clipped
+loss = tf.keras.losses.CategoricalCrossentropy(
+    from_logits=True, reduction=tf.keras.losses.Reduction.NONE)
+
+model.compile(optimizer=optimizer, loss=loss, metrics=["accuracy"])
+model.fit(x_train, y_train, epochs=15, batch_size=256)
+
+# Then report epsilon for (N, batch size, noise multiplier, epochs, delta)
+# with TensorFlow Privacy's compute_dp_sgd_privacy utilities.</code></pre>
+<ul>
+  <li><strong>Costs</strong>: lower accuracy, slower training (per-example gradients), and more tuning, which itself spends budget.</li>
+  <li><strong>Fairness side effect</strong>: clipping and noise hurt <em>rare</em> examples most, so accuracy often drops more for under-represented groups. Check per-slice metrics after enabling DP.</li>
+  <li><strong>Libraries</strong>: TensorFlow Privacy (Keras optimizers above), <strong>Opacus</strong> for PyTorch (<code>PrivacyEngine</code>), and DP libraries for JAX. On Google Cloud you run them as ordinary <strong>custom training jobs</strong>: there's no special switch to turn on.</li>
+  <li><strong>Analytics, not training</strong>: BigQuery supports differentially private aggregate queries (<code>SELECT WITH DIFFERENTIAL_PRIVACY OPTIONS(epsilon = ..., delta = ..., privacy_unit_column = user_id) ...</code>) for sharing statistics such as counts and averages. That protects query results; it doesn't train a model.</li>
+</ul>
+<div class="warn">DP is not encryption and not de-identification. Sensitive Data Protection removes identifiers from the <em>data</em>; DP-SGD bounds what the <em>model</em> reveals. A question about a model memorizing or leaking individual records points to DP-SGD; a question about masking PII in a table points to Sensitive Data Protection.</div>
+
+<h4>Federated learning</h4>
+<p><strong>Federated learning</strong> trains one shared model across many devices or organizations <em>without moving their raw data</em>. The model travels to the data, and only model updates come back. Google introduced it for Gboard next-word prediction on Android phones.</p>
+<pre><code>Federated averaging (FedAvg), repeated for many rounds:
+  1. The server sends the current global model to a sample of clients
+  2. Each client trains locally for a few epochs on its own data
+  3. Each client sends back its model update (weights or weight deltas), never its data
+  4. The server averages the updates, weighted by each client's number of examples:
+        w_global = sum_k (n_k / n_total) * w_k
+  5. The new global model goes out in the next round</code></pre>
+<table>
+  <tr><th></th><th>Cross-device</th><th>Cross-silo</th></tr>
+  <tr><td>Clients</td><td>Millions of phones, browsers or IoT devices</td><td>A few to hundreds of organizations: hospitals, banks, factories</td></tr>
+  <tr><td>Per client</td><td>Little data; often offline, on battery or metered networks</td><td>Lots of data; reliable servers</td></tr>
+  <tr><td>Typical use</td><td>Keyboard prediction, on-device personalization</td><td>Medical imaging across hospitals, fraud models across banks, under regulation or contracts that forbid sharing data</td></tr>
+</table>
+<h4>Federated learning challenges</h4>
+<ul>
+  <li><strong>Non-IID data</strong>: every client's data is different (one person's typing, one hospital's scanner), so local updates pull in different directions and convergence is slower.</li>
+  <li><strong>Communication cost</strong>: updates are sent many times. More local computation per round and compressed updates help.</li>
+  <li><strong>Stragglers and dropouts</strong>: devices disappear mid-round. Sample more clients than you need and aggregate whoever reports back.</li>
+  <li><strong>Hard to debug and evaluate</strong>: you can't inspect the data, so evaluation is federated too, and data quality problems are invisible.</li>
+  <li><strong>Poisoning</strong>: a malicious client can send crafted updates. Robust aggregation, update clipping and anomaly checks mitigate this.</li>
+</ul>
+<div class="warn"><strong>Federated alone isn't private.</strong> Model updates can leak information about the client data that produced them. Production systems add <strong>secure aggregation</strong> (the server only sees the sum of many clients' updates, never an individual one) and <strong>differential privacy</strong> (DP-FedAvg: clip each client's update and add noise to the aggregate, which gives user-level privacy).</div>
+<ul>
+  <li><strong>Tools</strong>: TensorFlow Federated (TFF) for research and simulation, Flower (framework-agnostic), and NVIDIA FLARE (common for cross-silo healthcare).</li>
+  <li><strong>On Google Cloud</strong>: there isn't a one-click managed federated training service in Agent Platform. Google publishes a reference architecture for federated learning on <strong>GKE</strong> (isolated, per-tenant workloads for cross-silo and cross-device). When several organizations must compute together on sensitive data inside a trusted, attested environment, <strong>Confidential Space</strong> (Confidential Computing) is the related option.</li>
+</ul>
+
+<h4>Which privacy technique?</h4>
+<table>
+  <tr><th>Requirement in the question</th><th>Technique</th></tr>
+  <tr><td>Raw data must not leave the phone, hospital or country</td><td><strong>Federated learning</strong></td></tr>
+  <tr><td>The trained model must not reveal or memorize any individual's record; a formal guarantee is required</td><td><strong>DP-SGD</strong> (differentially private training)</td></tr>
+  <tr><td>Both: data stays on device <em>and</em> updates mustn't expose a user</td><td>Federated learning + secure aggregation + DP (DP-FedAvg)</td></tr>
+  <tr><td>Publish aggregate statistics from a sensitive table</td><td>BigQuery differential privacy queries</td></tr>
+  <tr><td>Remove or mask names, IDs and card numbers before training or sharing</td><td>Sensitive Data Protection de-identification</td></tr>
+  <tr><td>Several companies jointly analyse data that none may see in the clear</td><td>Confidential Space (or federated learning across the silos)</td></tr>
+</table>
+<div class="mn"><strong>Federated keeps data where it is. DP limits what any one person leaks. Secure aggregation hides individual updates. Smaller ε means more privacy.</strong></div>
+
+<h4>DP-SGD step calculator (one parameter)</h4>
+<p>Each number is one example's gradient for a single weight. Watch the outlier: without clipping, one unusual person moves the update a lot. With clipping, nobody contributes more than C, and the noise (σ × C × z) hides whether a bounded contribution is present. The noise draw z stands in for one sample from a standard normal distribution, so you can see its effect.</p>
+<div class="card">
+  <div class="tool">
+    <label>Per-example gradients (comma-separated)<input id="dpG" type="text" value="0.4, -0.2, 0.3, 5.0, 0.1"></label>
+    <label>Clipping norm C (l2_norm_clip)<input id="dpC" type="number" min="0.01" step="0.1" value="1.0"></label>
+    <label>Noise multiplier σ (noise_multiplier)<input id="dpS" type="number" min="0" step="0.1" value="1.1"></label>
+    <label>Noise draw z (standard normal sample)<input id="dpZ" type="number" step="0.1" value="0.6"></label>
+  </div>
+  <div class="outbox mono" id="dpOut"></div>
+</div>
+<h4>Federated averaging calculator</h4>
+<p>Each client reports its locally trained value for one weight and how many examples it trained on. FedAvg weights clients by data size; compare with a plain average.</p>
+<div class="card">
+  <div class="tool">
+    <label>Client weights after local training<input id="faW" type="text" value="0.50, 0.80, 0.30"></label>
+    <label>Examples per client<input id="faN" type="text" value="100, 20, 880"></label>
+  </div>
+  <div class="outbox mono" id="faOut"></div>
+</div>
+
 <h3>Responsible AI</h3>
 <ul>
   <li><strong>Bias</strong> enters through unrepresentative data, historical labels and proxies (ZIP code standing in for race). Evaluate metrics <strong>per slice</strong> and compare groups with fairness metrics such as demographic parity, equal opportunity (equal recall) and equalized odds.</li>
@@ -991,6 +1119,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 <!-- ============================================================ -->
 <h2 id="traps">11. Common gotchas in one list</h2>
 <div class="key"><ol>
+<li><strong>Federated alone doesn't guarantee privacy</strong>: add secure aggregation and differential privacy; and smaller epsilon means stronger privacy.</li>
 <li><strong>A model card is documentation, not mitigation</strong>: it records per-group results and limits, so regenerate it for every version.</li>
 <li><strong>Skew baseline is training data; drift baseline is past production.</strong></li>
 <li><strong>Skew detection needs the training data; drift detection doesn't.</strong></li>
@@ -1015,7 +1144,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (64 questions)</h2>
+<h2 id="quiz">12. Practice quiz (68 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -1071,7 +1200,8 @@ const traps = [
   "<strong>MinDiff closes group gaps; CLP pairs term-swapped twins</strong>; both need retraining, neither needs the sensitive attribute at serving.",
   "<strong>Gradients for nets, Shapley for trees</strong>; local explains one prediction, not the model; attributions depend on the baseline.",
   "<strong>TCAV tests concepts you name; ACE discovers them</strong>; both are open-source research methods, not Agent Platform Explainable AI options.",
-  "<strong>A model card is documentation, not mitigation</strong>: it records per-group results and limits, so regenerate it for every version."
+  "<strong>A model card is documentation, not mitigation</strong>: it records per-group results and limits, so regenerate it for every version.",
+  "<strong>Federated alone doesn't guarantee privacy</strong>: add secure aggregation and differential privacy; and smaller epsilon means stronger privacy."
 ];
 
 const questions = [
@@ -1138,7 +1268,11 @@ const questions = [
   {"q":"A bank's model card was written at launch, but the model has been retrained eleven times since and reviewers no longer trust it. What's the most sustainable fix?","opts":["Rewrite the card by hand once a year","Delete the card and rely on Model Registry labels","Generate the card in the training pipeline from ML Metadata (for example with the Model Card Toolkit), adding the human-written sections, so each version gets its own card","Add more hyperparameters to the README"],"a":2,"why":"Generating the card from pipeline statistics and sliced evaluation keeps it versioned with the model; people still write intended use, limitations and risks."},
   {"q":"Reviewers want to know how a training dataset was collected and labelled, who annotated it, which groups are under-represented and which uses it is unsuitable for. Which artifact is designed for this?","opts":["A model card's metrics section","A data card (or datasheet for datasets)","A TensorBoard log","A Model Monitoring alert"],"a":1,"why":"Data cards and datasheets document a dataset's origin, labelling, gaps and intended uses."},
   {"q":"A model card reports 94% accuracy and nothing else under quantitative analysis. What is the most important thing missing for transparency?","opts":["The training machine type","The learning rate schedule","The size of the Docker image","Metrics broken down by relevant groups and their intersections"],"a":3,"why":"Disaggregated, intersectional evaluation reveals gaps that one overall number hides."},
-  {"q":"A TensorFlow image classifier is served with a signature that accepts base64-encoded JPEG strings. Integrated Gradients explanations come back empty. What should the team change?","opts":["Raise step_count to 300","Switch the endpoint to a GPU machine type","Export additional signatures (a preprocessing function and a model function that takes decoded float pixels) and point the explanation metadata's input at the pixel tensor","Turn on request-response logging"],"a":2,"why":"Gradients can't flow through string decoding; attributions must be computed on a differentiable float input."}
+  {"q":"A TensorFlow image classifier is served with a signature that accepts base64-encoded JPEG strings. Integrated Gradients explanations come back empty. What should the team change?","opts":["Raise step_count to 300","Switch the endpoint to a GPU machine type","Export additional signatures (a preprocessing function and a model function that takes decoded float pixels) and point the explanation metadata's input at the pixel tensor","Turn on request-response logging"],"a":2,"why":"Gradients can't flow through string decoding; attributions must be computed on a differentiable float input."},
+  {"q":"A hospital network wants one diagnostic model trained on scans from 12 hospitals, but regulations forbid any scan leaving its hospital. Which approach fits?","opts":["Federated learning: train locally at each hospital and aggregate only model updates","Copy all scans to one Cloud Storage bucket with CMEK","De-identify the scans with Sensitive Data Protection and centralize them","Train 12 separate models and pick the best"],"a":0,"why":"Federated learning moves the model to the data; only updates leave each site."},
+  {"q":"A language model trained on support chats was found to reproduce customers' phone numbers when prompted. The team needs a formal guarantee that the model can't reveal any individual's data. What should they use when retraining?","opts":["A larger model","Federated learning alone","Differentially private training such as DP-SGD (per-example clipping plus calibrated noise)","A lower temperature at inference"],"a":2,"why":"DP-SGD bounds each example's influence and adds noise, giving a formal (epsilon, delta) guarantee against memorization."},
+  {"q":"In DP-SGD, what does lowering the target epsilon (for example from 8 to 1) usually mean?","opts":["Weaker privacy and higher accuracy","No change to accuracy","Faster training","Stronger privacy, achieved with more noise, and usually lower accuracy"],"a":3,"why":"Epsilon is the privacy budget: smaller is stronger and needs more noise relative to the clipped signal."},
+  {"q":"A team uses federated averaging on phones and believes user data is fully protected because raw data never leaves devices. What's the main gap?","opts":["Model updates can leak information; add secure aggregation and differential privacy","Phones can't train models","Federated averaging requires sharing raw data","Nothing; federated learning guarantees privacy"],"a":0,"why":"Individual updates can reveal client data; secure aggregation hides them and DP bounds what the aggregate reveals."}
 ];
 
 const scenarios = [
@@ -1262,7 +1396,17 @@ const cheat = [
   ["Explanation signatures (xai_preprocess / xai_model)","Extra SavedModel signatures so gradient methods attribute to decoded pixels, not base64 bytes"],
   ["input_tensor_name / output_tensor_name","Tensors in the signature that explanations attribute to and explain"],
   ["encoded_tensor_name","Attribute to the embedding tensor for categorical or text IDs"],
-  ["saved_model_cli show --all","List a SavedModel's signatures and tensor names"]
+  ["saved_model_cli show --all","List a SavedModel's signatures and tensor names"],
+  ["Differential privacy (epsilon, delta)","One person's data barely changes the outcome; smaller epsilon = stronger privacy"],
+  ["DP-SGD","Per-example gradient clipping (C) + Gaussian noise (sigma x C) + privacy accountant"],
+  ["l2_norm_clip / noise_multiplier","TensorFlow Privacy knobs for C and sigma"],
+  ["Opacus","DP-SGD for PyTorch (PrivacyEngine)"],
+  ["Federated learning (FedAvg)","Clients train locally; server averages updates weighted by example count"],
+  ["Cross-device vs cross-silo","Millions of phones vs a few organizations"],
+  ["Secure aggregation","Server sees only the sum of client updates"],
+  ["DP-FedAvg","Clip client updates and add noise to the aggregate: user-level DP"],
+  ["BigQuery differential privacy","SELECT WITH DIFFERENTIAL_PRIVACY for private aggregate statistics"],
+  ["Membership inference","Attack that tells whether a record was in the training set"]
 ];
 
 const cards = [
@@ -1332,7 +1476,11 @@ const cards = [
   ["Documents a model's intended use and per-group results","Model card"],
   ["Keep model cards current automatically","Model Card Toolkit in the pipeline"],
   ["Model card section that exposes hidden gaps","Quantitative analyses (disaggregated)"],
-  ["Image model takes base64; IG returns nothing","Add xai signatures that take float pixels"]
+  ["Image model takes base64; IG returns nothing","Add xai signatures that take float pixels"],
+  ["Data mustn't leave devices or hospitals","Federated learning"],
+  ["Model mustn't memorize individuals (formal guarantee)","DP-SGD"],
+  ["Smaller epsilon means…","Stronger privacy, usually lower accuracy"],
+  ["Hide individual client updates from the server","Secure aggregation"]
 ];
 
 const examGotchas = [
@@ -1367,7 +1515,9 @@ const drill = [
   { s: "Show loan officers similar past applications for each new prediction from a neural network that outputs an embedding.", o: "Configure example-based explanations with the embedding output and the training examples.", ok: true, why: "Example-based explanations return the nearest training examples in the model's embedding space." },
   { s: "Serve per-prediction feature attributions to a production loan app alongside each prediction.", o: "Run the Learning Interpretability Tool server next to the endpoint and query it for each request.", ok: false, why: "LIT is an analysis and debugging tool. For explanations served with predictions, configure Explainable AI on the model and call explain on the endpoint." },
   {"s":"An auditor asks how the model performs for applicants over 60 compared with everyone else.","o":"Point them to the model card's quantitative analyses, which report metrics per age band.","ok":true,"why":"Disaggregated metrics in the model card are exactly the transparency this question needs."},
-  {"s":"A team wants to reduce the recall gap between two groups.","o":"Publish a model card that documents the gap.","ok":false,"why":"A card records the gap but doesn't change it. Mitigate with data fixes, MinDiff or threshold policy, then document the result in the card."}
+  {"s":"A team wants to reduce the recall gap between two groups.","o":"Publish a model card that documents the gap.","ok":false,"why":"A card records the gap but doesn't change it. Mitigate with data fixes, MinDiff or threshold policy, then document the result in the card."},
+  {"s":"Regulation forbids patient records leaving each clinic, but a shared model is needed.","o":"Train with federated learning, sending only model updates to the aggregator.","ok":true,"why":"The raw records stay at each clinic; only updates are aggregated."},
+  {"s":"The trained model must not reveal whether any individual was in the training data.","o":"Strip names and IDs with Sensitive Data Protection and train normally.","ok":false,"why":"De-identification protects the table, not the model; models can still memorize rare records. Use DP-SGD for a formal guarantee."}
 ];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -1525,6 +1675,37 @@ function shapCalc() {
 }
 wire([[["shW", "shI", "shX", "shB"], shapCalc]]);
 wire([[["rN", "rA0", "rF0", "rF1", "rGa0", "rGb0", "rGa1", "rGb1", "rA1"], remCalc]]);
+function dpCalc() {
+  const g = $("dpG").value.split(",").map(x => parseFloat(x)).filter(v => isFinite(v));
+  const C = Math.max(0.01, num("dpC", 1)), S = Math.max(0, num("dpS", 0)), z = num("dpZ", 0);
+  if (!g.length) { $("dpOut").textContent = "Enter at least one gradient value."; return; }
+  const B = g.length, f = v => (v >= 0 ? " " : "") + v.toFixed(3);
+  const clip = g.map(v => v * Math.min(1, C / Math.abs(v || 1e-12)));
+  const raw = g.reduce((a, c) => a + c, 0), sum = clip.reduce((a, c) => a + c, 0), noise = S * C * z;
+  const L = ["example   gradient   clipped   " + "(C = " + C + ")"];
+  g.forEach((v, i) => L.push(("  " + (i + 1)).padEnd(10) + f(v).padEnd(11) + f(clip[i]) + (Math.abs(v) > C ? "   clipped" : "")));
+  L.push("", "Plain SGD average            " + f(raw / B),
+    "Clipped average (no noise)   " + f(sum / B),
+    "Noise added to the sum       " + f(noise) + "   (sigma x C x z = " + S + " x " + C + " x " + z + ")",
+    "DP-SGD update direction      " + f((sum + noise) / B), "");
+  const big = g.reduce((m, v, i) => Math.abs(v) > Math.abs(g[m]) ? i : m, 0);
+  L.push("Largest example (#" + (big + 1) + ") moves the plain average by " + f(g[big] / B).trim() + ", but at most " + (C / B).toFixed(3) + " after clipping.");
+  L.push(S === 0 ? "With sigma = 0 there is clipping but no privacy guarantee: noise is what makes it differentially private." : "Noise std is " + (S * C).toFixed(3) + " on the sum, or " + (S * C / B).toFixed(3) + " on the averaged update: bigger batches drown it out.");
+  $("dpOut").textContent = L.join("\n");
+}
+function faCalc() {
+  const p = id => $(id).value.split(",").map(x => parseFloat(x));
+  const w = p("faW"), n = p("faN");
+  if (w.length !== n.length || w.some(v => !isFinite(v)) || n.some(v => !isFinite(v) || v < 0) || !n.some(v => v > 0)) { $("faOut").textContent = "Enter the same number of weights and example counts (counts must be non-negative)."; return; }
+  const tot = n.reduce((a, c) => a + c, 0), fed = w.reduce((a, v, i) => a + v * n[i] / tot, 0), plain = w.reduce((a, c) => a + c, 0) / w.length;
+  const L = ["client   weight   examples   share of the average"];
+  w.forEach((v, i) => L.push(("  " + (i + 1)).padEnd(9) + v.toFixed(3).padEnd(9) + String(n[i]).padEnd(11) + (100 * n[i] / tot).toFixed(1) + "%"));
+  L.push("", "FedAvg (weighted by examples)   " + fed.toFixed(3), "Plain average of clients        " + plain.toFixed(3), "");
+  const top = n.indexOf(Math.max(...n));
+  L.push("Client " + (top + 1) + " holds " + (100 * n[top] / tot).toFixed(0) + "% of the examples, so the global model leans towards its data. With non-IID clients that can underserve small clients; DP-FedAvg typically caps each client's weight and clips its update so no single client dominates.");
+  $("faOut").textContent = L.join("\n");
+}
+wire([[["dpG", "dpC", "dpS", "dpZ"], dpCalc], [["faW", "faN"], faCalc]]);
 const GAL = (() => {
   const C = { bg: "#17161f", panel: "#262537", panel2: "#2e2d42", line: "#3e3c58", text: "#ece9f5", muted: "#aeaac6", green: "#b5e08f", red: "#f5aab4", blue: "#a7c8f9", amber: "#f8d3a4", purple: "#d4bdf5", teal: "#a6e7d9" };
   const SANS = "-apple-system,Segoe UI,Roboto,sans-serif", MONO = "ui-monospace,Menlo,monospace";

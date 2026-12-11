@@ -257,7 +257,7 @@ point-in-time join with labels                               FetchFeatureValues(
   <tr><td>BigQuery column-level security, policy tags, row-level security, dynamic data masking</td><td>Analysts see masked columns; the training pipeline reads only what it needs</td></tr>
   <tr><td><strong>CMEK</strong> (customer-managed encryption keys)</td><td>Compliance requirement to control keys for datasets, models, endpoints and pipelines</td></tr>
   <tr><td><strong>VPC Service Controls</strong></td><td>A perimeter that stops data exfiltration from BigQuery, Cloud Storage and Agent Platform to outside projects</td></tr>
-  <tr><td>Differential privacy, k-anonymity checks, aggregation</td><td>Reduce re-identification risk in shared data</td></tr>
+  <tr><td>Differential privacy, k-anonymity checks, aggregation</td><td>Reduce re-identification risk in shared data (for private model <em>training</em>, see <a href="responsible-ai-monitoring.html#privacy">DP-SGD and federated learning</a>)</td></tr>
 </table>
 <div class="warn">Dropping the "name" column isn't de-identification: free text, IDs and combinations of quasi-identifiers (ZIP code, birth date, gender) still identify people. Use Sensitive Data Protection to find and transform them.</div>
 
