@@ -91,7 +91,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (53 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (56 questions)</a></li>
   </ol>
 </nav>
 
@@ -195,6 +195,45 @@
 </table>
 <div class="warn"><strong>Limits.</strong> ACE concepts depend on the segmentation method and clustering, can be incoherent or duplicate one another, and are mostly demonstrated on images. Like TCAV, it's an open-source research method rather than an Agent Platform Explainable AI option. A related extension, <strong>ConceptSHAP</strong>, measures how <em>complete</em> a set of discovered concepts is in explaining predictions.</div>
 <div class="mn"><strong>Memory hook: "TCAV tests the concepts you name; ACE finds the concepts you didn't."</strong></div>
+
+<h4>Concept-based explanations: the family</h4>
+<p>Feature attributions speak in the model's inputs (pixels, tokens, columns). <strong>Concept-based explanations</strong> speak in ideas people use: "stripes", "wheels", "lesion border", "formal tone". That makes them better for auditing a model with domain experts.</p>
+<table>
+  <tr><th>Method</th><th>Type</th><th>Where concepts come from</th><th>Output</th></tr>
+  <tr><td><strong>TCAV</strong></td><td>Post-hoc, global</td><td>Person-defined example sets</td><td>How sensitive a class is to each concept, with significance tests</td></tr>
+  <tr><td><strong>ACE</strong></td><td>Post-hoc, global</td><td>Discovered by segmenting and clustering</td><td>Discovered concepts ranked by TCAV score</td></tr>
+  <tr><td><strong>ConceptSHAP</strong></td><td>Post-hoc, global</td><td>Discovered concepts</td><td>Each concept's share of the explanation, and how complete the set is</td></tr>
+  <tr><td><strong>Concept bottleneck models</strong></td><td><strong>Intrinsic</strong></td><td>Labelled concepts in the training data</td><td>The model first predicts concepts ("bone spur: yes"), then the label from those concepts; experts can read and even correct the concept predictions</td></tr>
+</table>
+<div class="note">Feature-based answers "which inputs mattered?"; concept-based answers "which human ideas mattered?"; example-based answers "which training cases is this like?". The three complement each other.</div>
+
+<h4>Example-based explanations</h4>
+<p>Instead of scoring features, an example-based explanation returns the <strong>training examples most similar to the input</strong>, as the model sees them. "The model called this a wolf because it looks like these ten training images", and if eight of those show snow, you've found a problem. On Agent Platform it's a built-in Explainable AI option, alongside feature attributions.</p>
+<h5>How it works on Agent Platform</h5>
+<ol>
+  <li><strong>The model must produce an embedding:</strong> a latent-layer output (for example the penultimate layer of a network) that represents each input as a vector. You name that output in the explanation metadata.</li>
+  <li><strong>Provide the examples:</strong> point to training examples in Cloud Storage when you upload the model with an <code>examples</code> explanation spec.</li>
+  <li><strong>Agent Platform builds a nearest-neighbour index</strong> of the examples' embeddings using Vector Search (approximate nearest neighbours).</li>
+  <li><strong>Configure the search:</strong> <code>neighbor_count</code>, and a preset that trades speed for accuracy (<code>FAST</code> or <code>PRECISE</code>) and sets the data modality (image, text or tabular). Advanced settings tune the Vector Search index directly.</li>
+  <li><strong>Call <code>explain</code></strong> on the endpoint: the response lists the nearest examples' IDs and distances.</li>
+  <li><strong>Refresh examples without retraining:</strong> add or replace examples by updating the explanation dataset, for example after labelling new data.</li>
+</ol>
+<table>
+  <tr><th>Use</th><th>How the neighbours help</th></tr>
+  <tr><td><strong>Find mislabelled data</strong></td><td>An example whose neighbours mostly have a different label is likely mislabelled</td></tr>
+  <tr><td><strong>Explain by analogy</strong></td><td>Show users similar past cases ("like these approved claims"), often easier to grasp than attributions</td></tr>
+  <tr><td><strong>Spot gaps and out-of-distribution inputs</strong></td><td>All neighbours are far away: the model has seen little like this, so treat the prediction with caution</td></tr>
+  <tr><td><strong>Decide what to label next</strong> (active learning)</td><td>Inputs with distant or disagreeing neighbours are the most informative to label</td></tr>
+  <tr><td><strong>Debug misclassifications</strong></td><td>Wrong predictions whose neighbours share a spurious trait (background, watermark) reveal a shortcut</td></tr>
+</table>
+<table>
+  <tr><th>Related example-based methods</th><th>Idea</th></tr>
+  <tr><td>k-nearest neighbours</td><td>Intrinsically example-based: the prediction <em>is</em> a vote of the neighbours</td></tr>
+  <tr><td>Prototypes and criticisms</td><td>Representative examples of each class, plus examples the prototypes represent poorly</td></tr>
+  <tr><td>Influence functions</td><td>Which training examples most changed this prediction (if removed, how would it shift?)</td></tr>
+  <tr><td>Counterfactual explanations</td><td>The nearest input with a <em>different</em> prediction (What-If Tool's nearest counterfactual)</td></tr>
+</table>
+<div class="warn"><strong>Exam traps.</strong> (1) Example-based explanations need a model that outputs an embedding; models without one (most tree ensembles, for instance) need feature attributions instead. (2) They show similar examples, not which features mattered. (3) Similarity is in the model's embedding space, not raw input space, so neighbours reveal what the <em>model</em> considers similar. (4) "Find mislabelled training data" and "show similar cases" point to example-based; "which feature drove this?" points to attributions.</div>
 
 <h4>Shapley values in depth</h4>
 <p>Shapley values come from cooperative game theory. The features are "players", the prediction is the "payout", and each feature's Shapley value is its average marginal contribution: how much the prediction changes when that feature joins, averaged over every possible order of joining. A feature that is absent takes a <strong>baseline</strong> (background) value.</p>
@@ -730,7 +769,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (53 questions)</h2>
+<h2 id="quiz">12. Practice quiz (56 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -841,7 +880,10 @@ const questions = [
   { q: "A regulator requires the entire credit model to be fully auditable, with explanations that exactly match the model's logic. Which approach best fits?", opts: ["An intrinsically interpretable model such as a scorecard-style logistic regression or small tree", "A deep network with LIME explanations", "A boosted ensemble with a global surrogate tree", "A deep network with attention visualizations"], a: 0, why: "Post-hoc explanations approximate a model; an intrinsically interpretable model's structure is the explanation." },
   { q: "A dermatology image model may be relying on the presence of a ruler in photos rather than the lesion itself. Domain experts want to test that concept across many images. Which technique fits?", opts: ["XRAI on one image", "Permutation importance", "TCAV with a 'ruler' concept set and random counter-examples", "Sampled Shapley on pixel values"], a: 2, why: "TCAV measures how sensitive a class is to a human-defined concept across many inputs, with a significance test." },
   { q: "Which explanation method on Agent Platform is recommended for natural photos, and what's preferred for low-contrast X-ray images?", opts: ["XRAI for natural images; Integrated Gradients pixel attributions for low-contrast images", "Sampled Shapley for both", "Integrated Gradients for natural images; XRAI for X-rays", "TCAV for both"], a: 0, why: "XRAI's region outlines read well on natural images; pixel-level Integrated Gradients often works better for low-contrast images." },
-  { q: "Auditors want to find which visual concepts an image classifier relies on, without deciding in advance which concepts to test. Which technique fits?", opts: ["TCAV with hand-collected concept sets", "Permutation importance on pixels", "Grad-CAM on one image", "Automatic concept-based explanations (ACE), which segment and cluster image patches into concepts and score them with TCAV"], a: 3, why: "ACE discovers concepts automatically, so it can surface ones nobody thought to test." }
+  { q: "Auditors want to find which visual concepts an image classifier relies on, without deciding in advance which concepts to test. Which technique fits?", opts: ["TCAV with hand-collected concept sets", "Permutation importance on pixels", "Grad-CAM on one image", "Automatic concept-based explanations (ACE), which segment and cluster image patches into concepts and score them with TCAV"], a: 3, why: "ACE discovers concepts automatically, so it can surface ones nobody thought to test." },
+  { q: "A team suspects many images in its training set are mislabelled and wants Agent Platform to help find them. Which explanation type fits best?", opts: ["Sampled Shapley attributions", "Example-based explanations: flag examples whose nearest neighbours mostly have a different label", "XRAI heat maps", "Permutation importance"], a: 1, why: "Example-based explanations return nearest training examples in embedding space; label disagreement with neighbours signals mislabelling." },
+  { q: "What does a model need before you can configure example-based explanations on Agent Platform?", opts: ["Gradients for every input pixel", "A tree structure", "A concept bottleneck", "An output that produces an embedding (latent representation) for each input"], a: 3, why: "Agent Platform indexes example embeddings with Vector Search and finds the nearest neighbours of each input's embedding." },
+  { q: "A medical model must let doctors see and correct intermediate findings like 'bone spur present' before the final diagnosis. Which approach fits?", opts: ["A concept bottleneck model", "TCAV after training", "Example-based explanations", "Grad-CAM"], a: 0, why: "A concept bottleneck model predicts human concepts first, then the label from them, so experts can read and intervene on the concepts." }
 ];
 
 const scenarios = [
@@ -943,7 +985,12 @@ const cheat = [
   ["Concept activation vector (CAV)", "Direction in a layer's activations separating concept examples from random ones"],
   ["TCAV score", "Share of a class's inputs whose score rises along the concept direction"],
   ["Automatic concept-based explanations (ACE)", "Segment images, cluster patch activations into concepts, score with TCAV"],
-  ["ConceptSHAP", "Measures how completely a set of concepts explains predictions"]
+  ["ConceptSHAP", "Measures how completely a set of concepts explains predictions"],
+  ["Example-based explanations (Agent Platform)", "Nearest training examples in the model's embedding space, via Vector Search"],
+  ["Example-based config", "Embedding output in metadata, examples in Cloud Storage, neighbor_count, FAST / PRECISE preset"],
+  ["Concept bottleneck model", "Intrinsic: predict human concepts first, then the label"],
+  ["Influence functions", "Training examples that most changed a prediction"],
+  ["Prototypes and criticisms", "Representative examples and poorly represented ones"]
 ];
 
 const cards = [
@@ -1001,7 +1048,10 @@ const cards = [
   ["Post-hoc vs intrinsic: which is exact?", "Intrinsic; post-hoc approximates"],
   ["Test whether a class relies on a human concept", "TCAV"],
   ["Low-contrast images (X-rays): XRAI or IG?", "Integrated Gradients (pixel-level)"],
-  ["TCAV vs ACE", "Concepts you define vs concepts discovered automatically"]
+  ["TCAV vs ACE", "Concepts you define vs concepts discovered automatically"],
+  ["Example-based explanations need…", "A model output that's an embedding"],
+  ["All nearest neighbours are far away means…", "Input is unlike training data; treat prediction with caution"],
+  ["Concept-based method that's intrinsic", "Concept bottleneck model"]
 ];
 
 const examGotchas = [
@@ -1032,7 +1082,8 @@ const drill = [
   { s: "Retraining is allowed, and the false negative rate is much higher for one group.", o: "Use the What-If Tool's nearest counterfactual to fix the model.", ok: false, why: "The nearest counterfactual only explains single predictions. A group error-rate gap with retraining allowed points to MinDiff on positive examples from each group." },
   { s: "A sentiment model scores 'my wife cooked' and 'my husband cooked' differently, and it can be retrained.", o: "Retrain with counterfactual logit pairing on term-swapped pairs and track the flip rate.", ok: true, why: "The prediction depends on a swappable term, which is exactly what CLP penalizes." },
   { s: "Explain individual predictions of a gradient-boosted tree model deployed on an Agent Platform endpoint.", o: "Configure the model with Integrated Gradients attributions.", ok: false, why: "Integrated Gradients needs a differentiable model. Trees have no gradients; use Sampled Shapley." },
-  { s: "Report the five most influential features across the whole model to a risk committee, for a model type that may change.", o: "Average absolute Shapley values over a representative sample (or use permutation importance on validation data).", ok: true, why: "Both give global, model-agnostic importance; a single local explanation wouldn't." }
+  { s: "Report the five most influential features across the whole model to a risk committee, for a model type that may change.", o: "Average absolute Shapley values over a representative sample (or use permutation importance on validation data).", ok: true, why: "Both give global, model-agnostic importance; a single local explanation wouldn't." },
+  { s: "Show loan officers similar past applications for each new prediction from a neural network that outputs an embedding.", o: "Configure example-based explanations with the embedding output and the training examples.", ok: true, why: "Example-based explanations return the nearest training examples in the model's embedding space." }
 ];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
