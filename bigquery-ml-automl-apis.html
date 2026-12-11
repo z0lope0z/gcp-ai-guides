@@ -75,7 +75,7 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Section 1 · 1.1, 1.2</span></div>
 <h1>Low-code AI: BigQuery ML, AutoML and prebuilt AI APIs</h1>
-<p class="subtitle">Section 1 of the exam: building models with SQL in BigQuery ML (model types, TRANSFORM, evaluation, forecasting, explanations, remote Gemini models and tuning), AutoML on Agent Platform, and the prebuilt Vision, Document AI, Translation and Speech APIs. Includes a hands-on BigQuery ML lab.</p>
+<p class="subtitle">Section 1 of the exam: building models with SQL in BigQuery ML (model types, TRANSFORM, evaluation, forecasting, explanations, remote Gemini models and tuning, plus a table of the critical query fragments), AutoML on Agent Platform, and the prebuilt Vision, Document AI, Translation and Speech APIs. Includes a hands-on BigQuery ML lab.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
@@ -93,7 +93,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (22 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (25 questions)</a></li>
   </ol>
 </nav>
 
@@ -111,7 +111,7 @@
 
 <!-- ============================================================ -->
 <h2 id="bqml">2. BigQuery ML: models in SQL</h2>
-<p><strong>BigQuery ML (BQML)</strong> trains and runs models with SQL, inside BigQuery. The data never leaves the warehouse, analysts don't need Python, and prediction runs over whole tables. It's the default answer when "the data is in BigQuery" and "the team knows SQL".</p>
+<p><strong>BigQuery ML (BQML)</strong> trains and runs models with SQL, inside BigQuery. The data never leaves the warehouse, analysts don't need Python, and prediction runs over whole tables. It's the default answer when "the data is in BigQuery" and "the team knows SQL". For a quick review of the clauses that decide answers, see <a href="#bqsnips">critical fragments</a>.</p>
 <table>
   <tr><th>Business problem</th><th><code>model_type</code></th><th>Notes</th></tr>
   <tr><td>Predict a number (revenue, duration)</td><td><code>LINEAR_REG</code>, <code>BOOSTED_TREE_REGRESSOR</code>, <code>RANDOM_FOREST_REGRESSOR</code>, <code>DNN_REGRESSOR</code></td><td>Start linear for interpretability, boosted trees for accuracy on tabular data</td></tr>
@@ -218,6 +218,84 @@ SELECT * FROM ML.GENERATE_TEXT(MODEL `support.ticket_tagger`,
   (SELECT ticket_text AS prompt FROM `support.new_tickets`),
   STRUCT(0.0 AS temperature, TRUE AS flatten_json_output));</code></pre>
 <div class="note">Supported base models, option names and the newer <code>AI.GENERATE*</code> functions change often. Check the BigQuery ML documentation for your release. The pattern to remember: a <strong>connection</strong> (a BigQuery connection resource whose service account has Agent Platform access), a <strong>remote model</strong>, and generation functions run over tables.</div>
+
+<h3 id="bqsnips">Critical BigQuery ML fragments: just the bits that decide answers</h3>
+<p>Exam options often differ by one clause. These are the fragments worth recognising on sight. Each one is a piece of a query, not a whole query; the full patterns are in <a href="#bqml">section 2</a> and the <a href="#lab">lab</a>.</p>
+<h4>Training options (inside <code>OPTIONS(...)</code>)</h4>
+<table>
+  <tr><th>Fragment</th><th>What it does</th><th>Cue in the question</th></tr>
+  <tr><td><code>input_label_cols = ['churned']</code></td><td>Names the column to predict. Without it, BigQuery ML looks for a column called <code>label</code></td><td>"Which column is the target?"</td></tr>
+  <tr><td><code>auto_class_weights = TRUE</code></td><td>Weights each class inversely to its frequency</td><td>Rare positives: fraud, churn, defects</td></tr>
+  <tr><td><code>class_weights = [STRUCT('fraud', 0.9), STRUCT('ok', 0.1)]</code></td><td>Sets the weights by hand</td><td>A business-chosen cost ratio</td></tr>
+  <tr><td><code>data_split_method = 'SEQ', data_split_col = 'event_date'</code></td><td>Earliest rows train, latest rows evaluate</td><td>Time-ordered data; "great offline, poor in production" (leakage from a random split)</td></tr>
+  <tr><td><code>data_split_method = 'CUSTOM', data_split_col = 'is_eval'</code></td><td>Your own boolean column; <code>TRUE</code> rows go to evaluation</td><td>A fixed, reproducible holdout</td></tr>
+  <tr><td><code>enable_global_explain = TRUE</code></td><td>Computes global feature attributions at training time</td><td><code>ML.GLOBAL_EXPLAIN</code> fails without it</td></tr>
+  <tr><td><code>num_trials = 20, hparam_tuning_objectives = ['roc_auc']</code> with <code>learn_rate = HPARAM_RANGE(0.01, 0.3)</code></td><td>Built-in hyperparameter tuning; inspect with <code>ML.TRIAL_INFO</code></td><td>"Tune without leaving SQL"</td></tr>
+  <tr><td><code>early_stop = TRUE</code>, <code>l1_reg</code> / <code>l2_reg</code>, <code>max_tree_depth</code></td><td>Overfitting controls</td><td>Training loss falls while evaluation loss rises</td></tr>
+  <tr><td><code>warm_start = TRUE</code></td><td>Retrains from the current weights on new data with the same schema (supported model types only)</td><td>A cheap refresh of an existing model</td></tr>
+  <tr><td><code>model_registry = 'VERTEX_AI', vertex_ai_model_id = 'churn'</code></td><td>Registers the model in Model Registry</td><td>"Serve this BQML model online from an endpoint"</td></tr>
+</table>
+<h4>Preprocessing that travels with the model</h4>
+<table>
+  <tr><th>Fragment</th><th>What it does</th><th>Cue in the question</th></tr>
+  <tr><td><code>TRANSFORM( ... ) OPTIONS( ... ) AS SELECT ...</code></td><td>Stores the preprocessing in the model; <code>ML.PREDICT</code> applies it to raw input automatically</td><td>Training-serving skew; "the application shouldn't reimplement preprocessing"</td></tr>
+  <tr><td><code>ML.STANDARD_SCALER(x) OVER ()</code>, <code>ML.MIN_MAX_SCALER(x) OVER ()</code></td><td>Scaling with statistics computed over all the training data (<code>OVER ()</code> is what makes it a full pass)</td><td>Numeric features on very different scales</td></tr>
+  <tr><td><code>ML.QUANTILE_BUCKETIZE(spend, 10) OVER ()</code>, <code>ML.BUCKETIZE(age, [18, 30, 50])</code></td><td>Equal-count buckets, or buckets at boundaries you choose</td><td>Skewed numbers; non-linear effects in a linear model</td></tr>
+  <tr><td><code>ML.FEATURE_CROSS(STRUCT(country, device))</code></td><td>Crosses categorical features</td><td>"The effect of device depends on country"</td></tr>
+  <tr><td><code>ML.IMPUTER(income, 'median') OVER ()</code></td><td>Fills missing values (<code>'mean'</code>, <code>'median'</code>, <code>'most_frequent'</code>)</td><td>Nulls in a feature</td></tr>
+  <tr><td><code>ML.TRANSFORM(MODEL m, TABLE t)</code></td><td>Shows the transformed features the model actually sees</td><td>Debugging the TRANSFORM clause</td></tr>
+</table>
+<h4>Evaluating and choosing a threshold</h4>
+<table>
+  <tr><th>Fragment</th><th>What it does</th><th>Cue in the question</th></tr>
+  <tr><td><code>ML.EVALUATE(MODEL m)</code> vs <code>ML.EVALUATE(MODEL m, (SELECT ...))</code></td><td>Uses the automatic evaluation split, or a table you pass in</td><td>"Evaluate on last month's holdout"</td></tr>
+  <tr><td><code>STRUCT(0.3 AS threshold)</code> as the last argument of <code>ML.PREDICT</code>, <code>ML.EVALUATE</code> or <code>ML.CONFUSION_MATRIX</code></td><td>Moves the binary decision threshold (the default is 0.5) without retraining</td><td>"Catch more positives", "fewer false alarms"</td></tr>
+  <tr><td><code>ML.ROC_CURVE(MODEL m)</code></td><td>True and false positive rates at each threshold</td><td>Picking the threshold for a target recall</td></tr>
+  <tr><td><code>ML.TRAINING_INFO(MODEL m)</code></td><td>Loss for each iteration, on training and evaluation data</td><td>Overfitting, convergence, whether early stopping kicked in</td></tr>
+  <tr><td><code>ML.FEATURE_IMPORTANCE</code> (tree models), <code>ML.WEIGHTS</code> (linear models), <code>ML.GLOBAL_EXPLAIN</code></td><td>Global views of what the model uses</td><td>"Which features matter overall?"</td></tr>
+</table>
+<h4>Predicting and explaining</h4>
+<table>
+  <tr><th>Fragment</th><th>What it does</th><th>Cue in the question</th></tr>
+  <tr><td><code>predicted_churned</code>, <code>predicted_churned_probs</code></td><td>Output columns are named <code>predicted_&lt;label&gt;</code>; the <code>_probs</code> array holds a (label, prob) pair per class</td><td>Reading a probability rather than a class</td></tr>
+  <tr><td><code>ML.EXPLAIN_PREDICT(MODEL m, (SELECT ...), STRUCT(3 AS top_k_features))</code></td><td>A prediction plus per-row feature attributions</td><td>"Explain each individual decision"</td></tr>
+</table>
+<h4>Forecasting</h4>
+<table>
+  <tr><th>Fragment</th><th>What it does</th><th>Cue in the question</th></tr>
+  <tr><td><code>model_type = 'ARIMA_PLUS', time_series_timestamp_col = 'day', time_series_data_col = 'sales'</code></td><td>A time-series model; seasonality, holidays and trend changes are handled automatically</td><td>Forecast demand</td></tr>
+  <tr><td><code>time_series_id_col = 'store_id'</code></td><td>One statement trains a separate series for every store</td><td>"Thousands of products or stores"</td></tr>
+  <tr><td><code>holiday_region = 'US'</code>, <code>horizon = 90</code></td><td>Holiday effects; how far ahead the model can forecast</td><td>Spikes around holidays</td></tr>
+  <tr><td><code>ML.FORECAST(MODEL m, STRUCT(30 AS horizon, 0.9 AS confidence_level))</code></td><td>Future values with prediction-interval bounds</td><td>"With a 90% interval"</td></tr>
+  <tr><td><code>ML.EXPLAIN_FORECAST</code></td><td>Splits the forecast into trend, seasonal, holiday and spike components</td><td>"Why is next week's forecast high?"</td></tr>
+  <tr><td><code>model_type = 'ARIMA_PLUS_XREG'</code> plus future regressors passed to <code>ML.FORECAST</code></td><td>Uses external drivers such as price, promotions or weather</td><td>Known future inputs affect demand</td></tr>
+  <tr><td><code>AI.FORECAST(TABLE t, data_col =&gt; 'sales', timestamp_col =&gt; 'day', horizon =&gt; 30)</code></td><td>Zero-shot forecasting with the TimesFM foundation model; no <code>CREATE MODEL</code> step</td><td>"Forecast now, no training"</td></tr>
+</table>
+<h4>Anomalies, clusters and recommendations</h4>
+<table>
+  <tr><th>Fragment</th><th>What it does</th><th>Cue in the question</th></tr>
+  <tr><td><code>ML.DETECT_ANOMALIES(MODEL arima_m, STRUCT(0.95 AS anomaly_prob_threshold))</code></td><td>Flags points outside the time-series model's expected range</td><td>Unusual spikes in a metric over time</td></tr>
+  <tr><td><code>ML.DETECT_ANOMALIES(MODEL kmeans_m, STRUCT(0.01 AS contamination), TABLE new_rows)</code></td><td>K-means, PCA or autoencoder; <code>contamination</code> is the expected share of anomalies</td><td>Odd transactions, with no labels</td></tr>
+  <tr><td><code>model_type = 'KMEANS', num_clusters = 5</code>, then <code>ML.CENTROIDS</code></td><td>Segments; <code>ML.PREDICT</code> returns <code>CENTROID_ID</code> and the distance to each centroid</td><td>Customer segmentation</td></tr>
+  <tr><td><code>model_type = 'MATRIX_FACTORIZATION', feedback_type = 'IMPLICIT'</code> with <code>user_col</code>, <code>item_col</code>, <code>rating_col</code>, then <code>ML.RECOMMEND</code></td><td>Recommendations. Use <code>IMPLICIT</code> for clicks and watch time, <code>EXPLICIT</code> for star ratings. Needs reserved slots (BigQuery editions), not on-demand pricing</td><td>"Recommend products from purchase history"</td></tr>
+</table>
+<h4>Models from outside, and models going out</h4>
+<table>
+  <tr><th>Fragment</th><th>What it does</th><th>Cue in the question</th></tr>
+  <tr><td><code>OPTIONS(model_type = 'TENSORFLOW', model_path = 'gs://BUCKET/model/*')</code> (also <code>'ONNX'</code>, <code>'XGBOOST'</code>)</td><td>Imports a model trained elsewhere for batch prediction in SQL</td><td>"Score the warehouse with the data science team's model"</td></tr>
+  <tr><td><code>EXPORT MODEL m OPTIONS(URI = 'gs://BUCKET/m')</code></td><td>Exports a SavedModel or XGBoost booster to Cloud Storage</td><td>Serve the model somewhere else</td></tr>
+</table>
+<h4>Gemini, embeddings and vector search from SQL</h4>
+<table>
+  <tr><th>Fragment</th><th>What it does</th><th>Cue in the question</th></tr>
+  <tr><td><code>CREATE MODEL m REMOTE WITH CONNECTION `us.vertex_conn` OPTIONS(endpoint = 'gemini-2.5-flash')</code></td><td>A remote model. The connection's service account needs Agent Platform access</td><td>"Call Gemini from BigQuery"; permission errors</td></tr>
+  <tr><td><code>(SELECT ticket_text AS prompt FROM ...)</code></td><td><code>ML.GENERATE_TEXT</code> reads its input from a column named <code>prompt</code></td><td>"Column not found" errors</td></tr>
+  <tr><td><code>STRUCT(0.0 AS temperature, 256 AS max_output_tokens, TRUE AS flatten_json_output)</code></td><td>Generation settings; flattening returns the text in <code>ml_generate_text_llm_result</code> instead of raw JSON</td><td>Deterministic labels; tidy output columns</td></tr>
+  <tr><td><code>(SELECT body AS content FROM docs)</code></td><td><code>ML.GENERATE_EMBEDDING</code> reads its input from a column named <code>content</code></td><td>Embedding a text column</td></tr>
+  <tr><td><code>VECTOR_SEARCH(TABLE docs_emb, 'embedding', (SELECT embedding FROM q), top_k =&gt; 5, distance_type =&gt; 'COSINE')</code></td><td>Nearest neighbours inside BigQuery</td><td>Simple RAG, semantic search or de-duplication</td></tr>
+  <tr><td><code>CREATE VECTOR INDEX idx ON docs_emb(embedding) OPTIONS(index_type = 'IVF', distance_type = 'COSINE')</code></td><td>An approximate index; without one, VECTOR_SEARCH does a brute-force scan</td><td>Search is slow on millions of rows</td></tr>
+</table>
+<div class="mn"><strong>Leakage, use SEQ. Imbalance, use auto_class_weights. Skew, use TRANSFORM. Recall, pass a threshold STRUCT. Many series, use time_series_id_col. Online serving, use model_registry.</strong></div>
 
 <!-- ============================================================ -->
 <h2 id="automl">4. AutoML</h2>
@@ -381,7 +459,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">14. Practice quiz (22 questions)</h2>
+<h2 id="quiz">14. Practice quiz (25 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -448,7 +526,10 @@ const questions = [
   { q: "Why is exporting BigQuery tables to CSV for a custom training job usually the wrong answer when BigQuery ML suffices?", opts: ["CSV files can't hold numbers", "Custom training doesn't support CSV", "It adds data movement, code and operations without meeting a requirement BQML couldn't", "BigQuery ML is always more accurate"], a: 2, why: "The exam prefers the managed, lowest-effort option that meets the requirements." },
   { q: "Which statement about legacy AutoML for text is current?", opts: ["AutoML text is the recommended option for new projects", "Text classification and extraction are steered to Gemini prompting or tuning", "AutoML text supports only images", "Text tasks require custom TPU training"], a: 1, why: "Legacy AutoML text is retired." },
   { q: "A team must forecast demand using price and promotion as extra inputs, in BigQuery. Which model type?", opts: ["KMEANS", "ARIMA_PLUS with no regressors", "ARIMA_PLUS_XREG", "MATRIX_FACTORIZATION"], a: 2, why: "XREG adds external regressors to ARIMA_PLUS." },
-  { q: "A BigQuery ML model trained in BigQuery must run in an on-premises service. What's the path?", opts: ["Copy the BigQuery table on-premises", "EXPORT MODEL to Cloud Storage and serve the exported artifact", "Use ML.PREDICT over VPN", "It's impossible"], a: 1, why: "Export produces a SavedModel or booster you can serve elsewhere." }
+  { q: "A BigQuery ML model trained in BigQuery must run in an on-premises service. What's the path?", opts: ["Copy the BigQuery table on-premises", "EXPORT MODEL to Cloud Storage and serve the exported artifact", "Use ML.PREDICT over VPN", "It's impossible"], a: 1, why: "Export produces a SavedModel or booster you can serve elsewhere." },
+  {"q":"A BigQuery ML model trained on three years of daily transactions scores very well in ML.EVALUATE but poorly on next month's data. Which change to the CREATE MODEL options most directly addresses the likely cause?","opts":["auto_class_weights = TRUE","data_split_method = 'SEQ' with the date as data_split_col","enable_global_explain = TRUE","warm_start = TRUE"],"a":1,"why":"A random split lets future rows into training; a sequential split evaluates on the latest period."},
+  {"q":"A trained BigQuery ML fraud classifier must flag more true fraud, accepting more false alarms, and retraining isn't allowed this week. What should the team change?","opts":["Switch model_type to KMEANS","Add a TRANSFORM clause","Set data_split_method = 'NO_SPLIT'","Pass STRUCT(0.3 AS threshold) to ML.PREDICT"],"a":3,"why":"Lowering the decision threshold raises recall without retraining."},
+  {"q":"A query calls ML.GENERATE_EMBEDDING on (SELECT body FROM docs) and fails because no input column is found. What's the fix?","opts":["Alias the column: SELECT body AS content","Add a vector index first","Set flatten_json_output to FALSE","Use ML.PREDICT instead"],"a":0,"why":"ML.GENERATE_EMBEDDING reads text from a column named content (ML.GENERATE_TEXT reads prompt)."}
 ];
 
 const scenarios = [
@@ -502,7 +583,14 @@ const cheat = [
   ["Document AI layout parser", "Structure-aware parsing and chunking for RAG"],
   ["Speaker diarization", "Who spoke when"],
   ["Natural Language API", "Sentiment, entities, classification"],
-  ["Video Intelligence API", "Labels, shots, text in video"]
+  ["Video Intelligence API", "Labels, shots, text in video"],
+  ["STRUCT(x AS threshold)","Change the binary decision threshold in ML.PREDICT / ML.EVALUATE"],
+  ["time_series_id_col","One ARIMA_PLUS statement, one series per ID"],
+  ["contamination","Expected share of anomalies for k-means, PCA or autoencoder ML.DETECT_ANOMALIES"],
+  ["feedback_type = 'IMPLICIT'","Matrix factorization on clicks or views rather than ratings"],
+  ["prompt / content columns","Input column names for ML.GENERATE_TEXT / ML.GENERATE_EMBEDDING"],
+  ["ML.TRAINING_INFO","Loss per iteration: spot overfitting"],
+  ["AI.FORECAST","Zero-shot TimesFM forecast without CREATE MODEL"]
 ];
 
 const cards = [
@@ -522,7 +610,10 @@ const cards = [
   ["Protect brand terms in translation", "Glossary"],
   ["Jargon in transcripts", "Speech adaptation"],
   ["Legacy AutoML text replacement", "Gemini prompting or tuning"],
-  ["First rung of the ladder", "Prebuilt API"]
+  ["First rung of the ladder", "Prebuilt API"],
+  ["BQML option for time-ordered splits","data_split_method = 'SEQ'"],
+  ["More recall from a trained BQML classifier","Lower threshold via STRUCT(... AS threshold)"],
+  ["Forecast thousands of series in one statement","time_series_id_col"]
 ];
 
 const examGotchas = [

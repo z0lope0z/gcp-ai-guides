@@ -81,7 +81,7 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Section 6 · 6.1, 6.2</span></div>
 <h1>Security, responsible AI, explainability and monitoring</h1>
-<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), responsible AI and fairness, the What-If Tool, detecting data bias and model bias in pipelines with the managed bias components, Explainable AI and the wider map of interpretability techniques (SHAP, LIME, permutation importance, PDP and ICE, Integrated Gradients, XRAI, Grad-CAM, surrogates, LIT), MinDiff and counterfactual logit pairing, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
+<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), responsible AI and fairness, data cards, model cards and the Model Card Toolkit, the What-If Tool, detecting data bias and model bias in pipelines with the managed bias components, Explainable AI and the wider map of interpretability techniques (SHAP, LIME, permutation importance, PDP and ICE, Integrated Gradients, XRAI, Grad-CAM, surrogates, LIT), MinDiff and counterfactual logit pairing, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
@@ -97,7 +97,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (60 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (63 questions)</a></li>
   </ol>
 </nav>
 
@@ -119,6 +119,83 @@
   <li><strong>Mitigate</strong>: collect better data, reweight or resample, remove proxies, adjust thresholds per policy, and document decisions in <strong>model cards</strong> and datasheets.</li>
   <li>Monitor fairness in production, not only at launch; review gen AI outputs with safety evaluations and red-teaming.</li>
 </ul>
+
+<h3 id="cards">Transparency artifacts: data cards and model cards</h3>
+<p>Fairness checks and explanations only help if people outside the team can see the results. <strong>Data cards</strong> and <strong>model cards</strong> are short, structured documents that travel with one version of a dataset or model. They answer the questions a reviewer, auditor, product owner or affected user would ask: what is this for, how was it built, how well does it work <em>for whom</em>, and where shouldn't it be used?</p>
+<table>
+  <tr><th>Artifact</th><th>Documents</th><th>Where it comes from</th></tr>
+  <tr><td><strong>Datasheet for datasets</strong></td><td>A question list for a dataset: motivation, composition, collection process, preprocessing and labelling, recommended uses, distribution and maintenance</td><td>Gebru et al., 2018. The idea is that every dataset ships with a datasheet, the way an electronic component does</td></tr>
+  <tr><td><strong>Data card</strong></td><td>A skimmable, modular summary of a dataset: sources, how it was collected and labelled, who the annotators were, sensitive attributes, distributions per split, known gaps and skews, intended and unsuitable uses, licence and maintenance plan</td><td>Google's People + AI Research (PAIR) team, 2022, with the <em>Data Cards Playbook</em> for writing them</td></tr>
+  <tr><td><strong>Model card</strong></td><td>One model version: what it does, intended and out-of-scope uses, training and evaluation data, metrics <strong>broken down by group</strong>, ethical considerations, caveats and recommendations</td><td>Mitchell et al. (Google), 2019. Google publishes model cards for Gemini and for each Model Garden model</td></tr>
+</table>
+<p>The two are linked: the model card points to the data card for every dataset it was trained and evaluated on, so a reader can follow a performance gap back to a gap in the data.</p>
+
+<h4>Model card sections and the transparency each one gives</h4>
+<table>
+  <tr><th>Section</th><th>What goes in it</th><th>What it lets a reader do</th></tr>
+  <tr><td>Model details</td><td>Owner and contact, version and date, model type and architecture, licence, citation</td><td>Know who is accountable and exactly which version they're looking at</td></tr>
+  <tr><td><strong>Intended use</strong> and <strong>out-of-scope uses</strong></td><td>Primary uses and users; uses the model wasn't designed or tested for</td><td>Refuse misuse, for example a résumé screener reused for credit decisions</td></tr>
+  <tr><td>Factors</td><td>Groups, instruments and environments that can change performance (age band, skin tone, device, region, lighting)</td><td>See which slices the team considered, and which it didn't</td></tr>
+  <tr><td>Metrics</td><td>Which metrics, which decision threshold, and why (for example recall over precision because a miss is costly)</td><td>Understand the trade-offs that were chosen</td></tr>
+  <tr><td>Training and evaluation data</td><td>Datasets, why they were chosen, preprocessing, links to data cards</td><td>Judge whether the data matches <em>their</em> population</td></tr>
+  <tr><td><strong>Quantitative analyses</strong></td><td>Metrics per slice (<em>unitary</em>) and per combination of slices (<em>intersectional</em>, such as "women over 60"), ideally with confidence intervals</td><td>See the gaps that one overall accuracy number hides</td></tr>
+  <tr><td>Ethical considerations</td><td>Sensitive data used, risks, mitigations applied (MinDiff, threshold policy, human review)</td><td>Audit the decisions, including which fairness criterion was chosen and why</td></tr>
+  <tr><td>Caveats and recommendations</td><td>Known failure modes, conditions not tested, monitoring advice</td><td>Deploy and monitor safely</td></tr>
+</table>
+<h4>How the cards provide transparency</h4>
+<ul>
+  <li><strong>Disaggregation</strong>: per-group and intersectional metrics make hidden harm visible. "94% accurate" can hide 70% for one group.</li>
+  <li><strong>Scope</strong>: the intended and out-of-scope uses stop a model being quietly reused where it was never evaluated.</li>
+  <li><strong>Provenance</strong>: the data card and lineage show where the data came from, how it was labelled and what's missing from it.</li>
+  <li><strong>Accountability</strong>: named owners, versions and dates. Decisions (the fairness criterion, the threshold, the mitigation) are written down rather than living in someone's head.</li>
+  <li><strong>Comparability</strong>: the same structure for every model lets reviewers compare versions and alternatives side by side.</li>
+  <li><strong>Layered audiences</strong>: a plain-language summary for non-experts, with the detail engineers and auditors need below it.</li>
+</ul>
+<div class="warn">A card is <strong>documentation, not a control</strong>. It doesn't remove bias; it records what was measured, what was decided and where the limits are. A card that isn't regenerated for each model version is worse than none, because it describes a model that no longer exists.</div>
+<h4>On Google Cloud</h4>
+<ul>
+  <li><strong>Model Garden</strong> shows a model card for every foundation and open model: intended use, limitations, evaluation and licence. Read it before choosing or tuning a model.</li>
+  <li><strong>Model Registry</strong> holds the raw material for your own card: version descriptions, labels, aliases and the model evaluations attached to each version. <strong>ML Metadata</strong> lineage from Agent Platform Pipelines links that version to its datasets and pipeline run.</li>
+  <li>Dataset descriptions and business metadata can live in <strong>Dataplex Universal Catalog</strong>, next to the tables they describe.</li>
+  <li>To keep the card current, generate it <strong>inside the pipeline</strong> so that every trained version gets its own card. That is what the Model Card Toolkit is for.</li>
+</ul>
+
+<h3 id="mct">Model Card Toolkit (MCT)</h3>
+<p>The <strong>Model Card Toolkit</strong> is an open-source Python library from the TensorFlow team for producing model cards with less manual work. It stores the card as structured data (JSON that follows a model card schema), fills in what it can automatically, and renders the result as HTML or Markdown through Jinja templates.</p>
+<ol>
+  <li><strong>Scaffold</strong>: <code>ModelCardToolkit(output_dir)</code> and <code>scaffold_assets()</code> create a <code>ModelCard</code> object and the template files.</li>
+  <li><strong>Auto-populate</strong>: when it is pointed at <strong>ML Metadata</strong> from a TFX run, it pulls dataset statistics (from TensorFlow Data Validation) and evaluation metrics and plots, including sliced and Fairness Indicators results (from TensorFlow Model Analysis).</li>
+  <li><strong>Add the human parts</strong>: intended uses, limitations, ethical considerations and owners. No tool can infer these.</li>
+  <li><strong>Save</strong>: <code>update_model_card(card)</code> validates the card against the schema and writes the JSON.</li>
+  <li><strong>Render</strong>: <code>export_format()</code> produces HTML from the default template. Supply your own Jinja template for a house style or Markdown.</li>
+</ol>
+<pre><code>import model_card_toolkit as mctlib
+
+mct = mctlib.ModelCardToolkit(output_dir="model_card_assets")
+card = mct.scaffold_assets()          # with an ML Metadata source, metrics and data stats arrive pre-filled
+
+card.model_details.name = "Loan default classifier v7"
+card.model_details.owners = [mctlib.Owner(name="Risk ML team", contact="risk-ml@example.com")]
+card.considerations.use_cases = [mctlib.UseCase(description="Rank applications for human review")]
+card.considerations.limitations = [mctlib.Limitation(description="Not validated for business loans")]
+card.considerations.ethical_considerations = [mctlib.Risk(
+    name="Recall gap for applicants aged 18-25",
+    mitigation_strategy="MinDiff during training; quarterly slice review")]
+card.quantitative_analysis.performance_metrics = [
+    mctlib.PerformanceMetric(type="recall", value="0.81", slice="age_band=18-25")]
+
+mct.update_model_card(card)           # validate against the schema and save JSON
+html = mct.export_format()            # render HTML from the Jinja template</code></pre>
+<p>In a TFX pipeline the same job is done by the <strong>ModelCardGenerator</strong> component. It takes the statistics from StatisticsGen, the evaluation from Evaluator and the pushed model from Pusher, and writes a model card artifact on every run. The card's lineage is then recorded alongside the model's. See <a href="pipelines-mlops.html#tfx">TFX in depth</a>.</p>
+<pre><code>from model_card_toolkit.tfx.component import ModelCardGenerator
+
+card_gen = ModelCardGenerator(
+    statistics=statistics_gen.outputs["statistics"],
+    evaluation=evaluator.outputs["evaluation"],
+    pushed_model=pusher.outputs["pushed_model"])</code></pre>
+<div class="note">The toolkit has had little development recently, so check its repository status before relying on it in a new project; the exact API names vary between versions. The idea is what gets tested: <strong>generate the card automatically from pipeline metadata</strong> (statistics, sliced evaluation, lineage) so it is versioned with the model, and have people add the parts only people know, such as intended use, limitations and risks.</div>
+<div class="mn"><strong>Data card = what went in. Model card = what came out, for whom, and where not to use it. Model Card Toolkit = keep the model card current automatically.</strong></div>
+
 <h3>Explainable AI on Agent Platform</h3>
 <table>
   <tr><th>Method</th><th>Model types</th><th>Notes</th></tr>
@@ -869,6 +946,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 <!-- ============================================================ -->
 <h2 id="traps">11. Common gotchas in one list</h2>
 <div class="key"><ol>
+<li><strong>A model card is documentation, not mitigation</strong>: it records per-group results and limits, so regenerate it for every version.</li>
 <li><strong>Skew baseline is training data; drift baseline is past production.</strong></li>
 <li><strong>Skew detection needs the training data; drift detection doesn't.</strong></li>
 <li><strong>L-infinity for categorical, Jensen-Shannon for numerical</strong>; KL divergence isn't offered.</li>
@@ -892,7 +970,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (60 questions)</h2>
+<h2 id="quiz">12. Practice quiz (63 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -947,7 +1025,8 @@ const traps = [
   "<strong>Monitor operations too</strong>: latency, errors, cost, quota.",
   "<strong>MinDiff closes group gaps; CLP pairs term-swapped twins</strong>; both need retraining, neither needs the sensitive attribute at serving.",
   "<strong>Gradients for nets, Shapley for trees</strong>; local explains one prediction, not the model; attributions depend on the baseline.",
-  "<strong>TCAV tests concepts you name; ACE discovers them</strong>; both are open-source research methods, not Agent Platform Explainable AI options."
+  "<strong>TCAV tests concepts you name; ACE discovers them</strong>; both are open-source research methods, not Agent Platform Explainable AI options.",
+  "<strong>A model card is documentation, not mitigation</strong>: it records per-group results and limits, so regenerate it for every version."
 ];
 
 const questions = [
@@ -1010,7 +1089,10 @@ const questions = [
   { q: "Vanilla gradient saliency maps for an image model are speckled and hard to read. Which change most directly reduces the noise?", opts: ["Switch to permutation importance", "Use SmoothGrad: average gradient maps over noisy copies of the input", "Lower the classification threshold", "Use tree gain importance"], a: 1, why: "SmoothGrad averages out the gradient noise by adding small random noise to many input copies." },
   { q: "A feature the model clearly relies on gets near-zero vanilla gradient because the prediction is already confident. Which method addresses this saturation?", opts: ["Gradient × input", "Attention weights", "Integrated Gradients, which accumulates gradients along a path from a baseline", "LIME with fewer samples"], a: 2, why: "Integrated Gradients integrates gradients over the path, capturing contributions that a single local gradient misses." },
   { q: "A team wants to see which parts of a long prompt drove an LLM's generated answer and compare two prompt versions side by side. Which tool fits?", opts: ["What-If Tool", "XRAI", "Model Monitoring", "Learning Interpretability Tool (LIT) with sequence salience"], a: 3, why: "LIT provides sequence salience for LLM prompts and side-by-side comparison." },
-  { q: "Where are Vertex Explainable AI (Explainable AI on Agent Platform) feature attributions configured?", opts: ["On the model at upload, with explanation parameters and metadata", "Only in the Cloud Console after deployment", "In the endpoint's traffic split", "In the training job's worker pool spec"], a: 0, why: "Explanation parameters and metadata are part of the model resource; endpoints then serve explain requests." }
+  { q: "Where are Vertex Explainable AI (Explainable AI on Agent Platform) feature attributions configured?", opts: ["On the model at upload, with explanation parameters and metadata", "Only in the Cloud Console after deployment", "In the endpoint's traffic split", "In the training job's worker pool spec"], a: 0, why: "Explanation parameters and metadata are part of the model resource; endpoints then serve explain requests." },
+  {"q":"A bank's model card was written at launch, but the model has been retrained eleven times since and reviewers no longer trust it. What's the most sustainable fix?","opts":["Rewrite the card by hand once a year","Delete the card and rely on Model Registry labels","Generate the card in the training pipeline from ML Metadata (for example with the Model Card Toolkit), adding the human-written sections, so each version gets its own card","Add more hyperparameters to the README"],"a":2,"why":"Generating the card from pipeline statistics and sliced evaluation keeps it versioned with the model; people still write intended use, limitations and risks."},
+  {"q":"Reviewers want to know how a training dataset was collected and labelled, who annotated it, which groups are under-represented and which uses it is unsuitable for. Which artifact is designed for this?","opts":["A model card's metrics section","A data card (or datasheet for datasets)","A TensorBoard log","A Model Monitoring alert"],"a":1,"why":"Data cards and datasheets document a dataset's origin, labelling, gaps and intended uses."},
+  {"q":"A model card reports 94% accuracy and nothing else under quantitative analysis. What is the most important thing missing for transparency?","opts":["The training machine type","The learning rate schedule","The size of the Docker image","Metrics broken down by relevant groups and their intersections"],"a":3,"why":"Disaggregated, intersectional evaluation reveals gaps that one overall number hides."}
 ];
 
 const scenarios = [
@@ -1125,7 +1207,12 @@ const cheat = [
   ["explain() response", "Baseline output, instance output, feature attributions, approximation error"],
   ["generate_explanation=True", "Batch inference with explanations"],
   ["LIT modules", "Salience, attention, embeddings, slicing, counterfactuals, comparison, TCAV"],
-  ["WIT vs LIT", "Tabular thresholds and fairness vs text/LLM salience and counterfactuals"]
+  ["WIT vs LIT", "Tabular thresholds and fairness vs text/LLM salience and counterfactuals"],
+  ["Data card","Skimmable dataset summary: sources, labelling, annotators, gaps, intended uses (Google PAIR)"],
+  ["Model card sections","Details, intended use, factors, metrics, data, quantitative analyses, ethics, caveats"],
+  ["Disaggregated / intersectional evaluation","Metrics per group and per combination of groups in a model card"],
+  ["Model Card Toolkit (MCT)","Python library: scaffold, auto-fill from ML Metadata, render HTML/Markdown"],
+  ["ModelCardGenerator","TFX component that writes a model card from StatisticsGen, Evaluator and Pusher outputs"]
 ];
 
 const cards = [
@@ -1190,7 +1277,11 @@ const cards = [
   ["Noisy gradient maps: fix?", "SmoothGrad"],
   ["Gradient saturation: fix?", "Integrated Gradients"],
   ["Which prompt parts drove an LLM output?", "LIT sequence salience"],
-  ["Explanations configured on…", "The model, at upload"]
+  ["Explanations configured on…", "The model, at upload"],
+  ["Documents a dataset's origin, labelling and gaps","Data card / datasheet"],
+  ["Documents a model's intended use and per-group results","Model card"],
+  ["Keep model cards current automatically","Model Card Toolkit in the pipeline"],
+  ["Model card section that exposes hidden gaps","Quantitative analyses (disaggregated)"]
 ];
 
 const examGotchas = [
@@ -1223,7 +1314,9 @@ const drill = [
   { s: "Explain individual predictions of a gradient-boosted tree model deployed on an Agent Platform endpoint.", o: "Configure the model with Integrated Gradients attributions.", ok: false, why: "Integrated Gradients needs a differentiable model. Trees have no gradients; use Sampled Shapley." },
   { s: "Report the five most influential features across the whole model to a risk committee, for a model type that may change.", o: "Average absolute Shapley values over a representative sample (or use permutation importance on validation data).", ok: true, why: "Both give global, model-agnostic importance; a single local explanation wouldn't." },
   { s: "Show loan officers similar past applications for each new prediction from a neural network that outputs an embedding.", o: "Configure example-based explanations with the embedding output and the training examples.", ok: true, why: "Example-based explanations return the nearest training examples in the model's embedding space." },
-  { s: "Serve per-prediction feature attributions to a production loan app alongside each prediction.", o: "Run the Learning Interpretability Tool server next to the endpoint and query it for each request.", ok: false, why: "LIT is an analysis and debugging tool. For explanations served with predictions, configure Explainable AI on the model and call explain on the endpoint." }
+  { s: "Serve per-prediction feature attributions to a production loan app alongside each prediction.", o: "Run the Learning Interpretability Tool server next to the endpoint and query it for each request.", ok: false, why: "LIT is an analysis and debugging tool. For explanations served with predictions, configure Explainable AI on the model and call explain on the endpoint." },
+  {"s":"An auditor asks how the model performs for applicants over 60 compared with everyone else.","o":"Point them to the model card's quantitative analyses, which report metrics per age band.","ok":true,"why":"Disaggregated metrics in the model card are exactly the transparency this question needs."},
+  {"s":"A team wants to reduce the recall gap between two groups.","o":"Publish a model card that documents the gap.","ok":false,"why":"A card records the gap but doesn't change it. Mitigate with data fixes, MinDiff or threshold policy, then document the result in the card."}
 ];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

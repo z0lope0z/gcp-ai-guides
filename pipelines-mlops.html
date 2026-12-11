@@ -75,7 +75,7 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Section 5 · 5.1, 5.2</span></div>
 <h1>ML pipelines, retraining and CI/CD/CT</h1>
-<p class="subtitle">Section 5: Agent Platform Pipelines (Kubeflow Pipelines and TFX), Managed Service for Apache Airflow, Ray, data and model validation gates, keeping preprocessing consistent between training and serving, retraining policies, MLOps maturity levels and CI/CD/CT with Cloud Build. Includes a pipeline lab.</p>
+<p class="subtitle">Section 5: Agent Platform Pipelines (Kubeflow Pipelines and TFX in depth: components, blessing, sliced evaluation, Dataflow scale-out), Managed Service for Apache Airflow, Ray, data and model validation gates, keeping preprocessing consistent between training and serving, retraining policies, MLOps maturity levels and CI/CD/CT with Cloud Build. Includes a pipeline lab.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
@@ -91,7 +91,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (18 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (21 questions)</a></li>
   </ol>
 </nav>
 
@@ -130,16 +130,102 @@ compiler.Compiler().compile(pipeline, "pipeline.yaml")
 # aiplatform.PipelineJob(display_name="churn", template_path="pipeline.yaml",
 #                        enable_caching=True, parameter_values={...}).submit()</code></pre>
 <div class="note">The KFP SDK's exact syntax (for example <code>dsl.If</code> versus the older <code>dsl.Condition</code>) varies by version; questions focus on concepts: components, artifacts, parameters, conditions, caching and lineage.</div>
-<h3>TFX components (TensorFlow Extended)</h3>
+<h3 id="tfx">TFX (TensorFlow Extended) in depth</h3>
+<p><strong>TFX</strong> is Google's open-source platform for production TensorFlow pipelines. It's what Google built for its own ML systems: a set of standard <strong>components</strong>, each backed by a library, that pass typed <strong>artifacts</strong> (examples, statistics, schema, transform graph, model, blessing) to each other. Every artifact and run is recorded in <strong>ML Metadata</strong> (MLMD), which gives lineage and caching. A TFX pipeline is written once in Python and run by an <em>orchestrator</em>; on Google Cloud that is Agent Platform Pipelines.</p>
+<h4>The libraries underneath</h4>
 <table>
-  <tr><th>Component</th><th>Job</th></tr>
-  <tr><td>ExampleGen</td><td>Ingest and split data</td></tr>
-  <tr><td>StatisticsGen, SchemaGen, <strong>ExampleValidator</strong></td><td>Data statistics, an inferred schema, and anomaly detection (TensorFlow Data Validation, TFDV; see <a href="data-notebooks-experiments.html#tfdv">the TFDV section</a>)</td></tr>
-  <tr><td><strong>Transform</strong></td><td>TensorFlow Transform: full-pass preprocessing (vocabularies, normalization) exported <em>into the serving graph</em>, so serving applies identical transforms</td></tr>
-  <tr><td>Trainer, Tuner</td><td>Train and tune</td></tr>
-  <tr><td><strong>Evaluator</strong></td><td>TensorFlow Model Analysis: metrics overall and by slice; "blesses" the model only if it beats thresholds or the current model</td></tr>
-  <tr><td>InfraValidator, Pusher</td><td>Check the model loads and serves; push blessed models to serving</td></tr>
+  <tr><th>Library</th><th>Job</th><th>Used by</th></tr>
+  <tr><td>TensorFlow Data Validation (TFDV)</td><td>Statistics, schema inference, anomaly and skew/drift checks (see <a href="data-notebooks-experiments.html#tfdv">the TFDV section</a>)</td><td>StatisticsGen, SchemaGen, ExampleValidator</td></tr>
+  <tr><td><strong>TensorFlow Transform</strong> (TFT)</td><td>Full-pass preprocessing (vocabularies, z-scores, buckets) whose result is a graph saved <em>with the model</em></td><td>Transform</td></tr>
+  <tr><td>TensorFlow Model Analysis (TFMA)</td><td>Metrics on large evaluation sets, overall and by slice, plus Fairness Indicators</td><td>Evaluator</td></tr>
+  <tr><td>ML Metadata (MLMD)</td><td>Artifact and execution store: lineage, caching, finding the last blessed model</td><td>Every component</td></tr>
+  <tr><td>TensorFlow Serving</td><td>Serving SavedModels; used to test the model loads</td><td>InfraValidator, serving</td></tr>
+  <tr><td>Model Card Toolkit</td><td>Model cards generated from pipeline metadata (see <a href="responsible-ai-monitoring.html#mct">Model Card Toolkit</a>)</td><td>ModelCardGenerator</td></tr>
+  <tr><td>Apache Beam</td><td>Distributed data processing; run it on <strong>Dataflow</strong> for large data</td><td>StatisticsGen, Transform, Evaluator, BulkInferrer</td></tr>
 </table>
+<h4>Standard components, in pipeline order</h4>
+<table>
+  <tr><th>Component</th><th>Job</th><th>Output artifact</th></tr>
+  <tr><td>ExampleGen (<code>CsvExampleGen</code>, <code>BigQueryExampleGen</code>, <code>ImportExampleGen</code>)</td><td>Ingest data and split it into train and eval</td><td>Examples (TFRecord of tf.Example)</td></tr>
+  <tr><td>StatisticsGen</td><td>Compute statistics per split</td><td>Statistics</td></tr>
+  <tr><td>SchemaGen (or ImportSchemaGen for a curated schema)</td><td>Infer the schema: types, domains, presence</td><td>Schema</td></tr>
+  <tr><td><strong>ExampleValidator</strong></td><td>Compare statistics with the schema; flag anomalies, and skew between splits</td><td>Anomalies</td></tr>
+  <tr><td><strong>Transform</strong></td><td>Run your <code>preprocessing_fn</code> over the full dataset with TFT</td><td>Transform graph and transformed examples</td></tr>
+  <tr><td>Tuner</td><td>Hyperparameter search with KerasTuner</td><td>Best hyperparameters</td></tr>
+  <tr><td>Trainer</td><td>Run your <code>run_fn</code>, attaching the transform graph to the exported SavedModel</td><td>Model</td></tr>
+  <tr><td>Resolver (<code>LatestBlessedModelStrategy</code>)</td><td>Look up the last blessed model in MLMD to use as the baseline</td><td>Baseline model</td></tr>
+  <tr><td><strong>Evaluator</strong></td><td>TFMA metrics overall and per slice; compare against absolute thresholds and against the baseline</td><td>Evaluation and a <strong>blessing</strong></td></tr>
+  <tr><td>InfraValidator</td><td>Load the model in a real TensorFlow Serving container and send test requests</td><td>Infra blessing</td></tr>
+  <tr><td><strong>Pusher</strong></td><td>Push the model to serving (a directory, or an Agent Platform endpoint) <em>only if it is blessed</em></td><td>Pushed model</td></tr>
+  <tr><td>BulkInferrer</td><td>Batch inference on unlabelled examples</td><td>Inference results</td></tr>
+</table>
+<pre><code>from tfx import v1 as tfx
+import tensorflow_model_analysis as tfma
+
+example_gen = tfx.extensions.google_cloud_big_query.BigQueryExampleGen(
+    query="SELECT * FROM `PROJECT_ID.shop.train`")
+stats  = tfx.components.StatisticsGen(examples=example_gen.outputs["examples"])
+schema = tfx.components.SchemaGen(statistics=stats.outputs["statistics"])
+check  = tfx.components.ExampleValidator(statistics=stats.outputs["statistics"],
+                                         schema=schema.outputs["schema"])
+transform = tfx.components.Transform(examples=example_gen.outputs["examples"],
+                                     schema=schema.outputs["schema"],
+                                     module_file="preprocessing.py")       # defines preprocessing_fn
+trainer = tfx.components.Trainer(module_file="model.py",                    # defines run_fn
+                                 examples=transform.outputs["transformed_examples"],
+                                 transform_graph=transform.outputs["transform_graph"],
+                                 schema=schema.outputs["schema"])
+
+baseline = tfx.dsl.Resolver(
+    strategy_class=tfx.dsl.experimental.LatestBlessedModelStrategy,
+    model=tfx.dsl.Channel(type=tfx.types.standard_artifacts.Model),
+    model_blessing=tfx.dsl.Channel(type=tfx.types.standard_artifacts.ModelBlessing)
+).with_id("latest_blessed_model")
+
+eval_config = tfma.EvalConfig(
+    model_specs=[tfma.ModelSpec(label_key="churned")],
+    slicing_specs=[tfma.SlicingSpec(), tfma.SlicingSpec(feature_keys=["region"])],
+    metrics_specs=[tfma.MetricsSpec(metrics=[tfma.MetricConfig(class_name="AUC",
+        threshold=tfma.MetricThreshold(
+            value_threshold=tfma.GenericValueThreshold(lower_bound={"value": 0.75}),   # absolute floor
+            change_threshold=tfma.GenericChangeThreshold(                               # must not be worse
+                direction=tfma.MetricDirection.HIGHER_IS_BETTER, absolute={"value": -1e-4})))])])
+
+evaluator = tfx.components.Evaluator(examples=example_gen.outputs["examples"],
+                                     model=trainer.outputs["model"],
+                                     baseline_model=baseline.outputs["model"],
+                                     eval_config=eval_config)
+pusher = tfx.components.Pusher(model=trainer.outputs["model"],
+                               model_blessing=evaluator.outputs["blessing"],    # no blessing, no push
+                               push_destination=tfx.proto.PushDestination(
+                                   filesystem=tfx.proto.PushDestination.Filesystem(
+                                       base_directory="gs://BUCKET/serving")))
+
+# Compile for Agent Platform Pipelines, then submit the JSON with aiplatform.PipelineJob
+runner = tfx.orchestration.experimental.KubeflowV2DagRunner(
+    config=tfx.orchestration.experimental.KubeflowV2DagRunnerConfig(),
+    output_filename="churn_tfx.json")
+runner.run(tfx.dsl.Pipeline(pipeline_name="churn-tfx", pipeline_root="gs://BUCKET/root",
+    components=[example_gen, stats, schema, check, transform, trainer,
+                baseline, evaluator, pusher],
+    enable_cache=True,
+    beam_pipeline_args=["--runner=DataflowRunner", "--project=PROJECT_ID",
+                        "--region=REGION", "--temp_location=gs://BUCKET/tmp"]))</code></pre>
+<h4>Ideas the exam leans on</h4>
+<ul>
+  <li><strong>Blessing</strong>: the Evaluator writes a ModelBlessing artifact only when the candidate passes every threshold, including the <em>change threshold</em> against the last blessed model. Pusher checks the blessing, so a worse model is never pushed. This is TFX's built-in model validation gate.</li>
+  <li><strong>Sliced evaluation</strong>: <code>slicing_specs</code> make the Evaluator compute metrics per region, device or group. Thresholds apply per slice, which catches a regression that the overall metric hides.</li>
+  <li><strong>No training-serving skew from preprocessing</strong>: Transform's graph is embedded in the SavedModel, so serving applies exactly the training transforms to raw requests.</li>
+  <li><strong>Scale</strong>: StatisticsGen, Transform and Evaluator are Beam jobs. For terabytes of data, set <code>beam_pipeline_args</code> to run them on <strong>Dataflow</strong> rather than on the pipeline worker.</li>
+  <li><strong>Google Cloud extensions</strong>: <code>BigQueryExampleGen</code> reads from BigQuery; the Agent Platform versions of Trainer and Tuner (<code>tfx.extensions.google_cloud_ai_platform</code>) run training as custom jobs on GPUs or TPUs; the Agent Platform Pusher deploys to an endpoint.</li>
+  <li><strong>Orchestrators</strong>: Agent Platform Pipelines (compile with <code>KubeflowV2DagRunner</code>), Kubeflow Pipelines on GKE, Apache Airflow, Apache Beam, or <code>LocalDagRunner</code> for development in a notebook.</li>
+</ul>
+<table>
+  <tr><th>Choose</th><th>When</th></tr>
+  <tr><td><strong>TFX</strong></td><td>TensorFlow models, especially on large structured data, where you want the standard components: TFDV validation, TFT preprocessing, TFMA sliced evaluation and blessing</td></tr>
+  <tr><td><strong>Kubeflow Pipelines SDK</strong></td><td>Any framework (PyTorch, XGBoost, scikit-learn, or Gemini calls), custom Python components and Google Cloud Pipeline Components</td></tr>
+</table>
+<div class="mn"><strong>TFX for TensorFlow, KFP for everything else. Both run on Agent Platform Pipelines and write lineage to ML Metadata.</strong></div>
 <h3>Validating data and models</h3>
 <ul>
   <li><strong>Data validation</strong>: schema (types, required columns), ranges, null rates, category values, distribution shifts against training statistics. Stop the pipeline on failure instead of training on bad data.</li>
@@ -298,7 +384,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (18 questions)</h2>
+<h2 id="quiz">12. Practice quiz (21 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -353,7 +439,10 @@ const questions = [
   { q: "Weekly retraining runs even when data barely changes, wasting money. What's a better policy?", opts: ["Retrain daily instead", "Trigger retraining on drift alerts or new labelled data volume, with a slower safety schedule", "Never retrain", "Retrain only when users complain"], a: 1, why: "Retraining should follow meaningful change." },
   { q: "What's the role of Artifact Registry in ML CI/CD?", opts: ["Stores training data", "Monitors drift", "Stores versioned container images and pipeline templates", "Hosts endpoints"], a: 2, why: "Built artifacts live in Artifact Registry." },
   { q: "A pipeline must deploy a new model only if its PR AUC beats production by at least 0.01. How do you implement this?", opts: ["An evaluation component comparing with the champion, then a pipeline condition guarding register and deploy", "Deploy always and roll back on complaints", "Check manually in the console each night", "Use Cloud CDN"], a: 0, why: "Conditional steps implement the promotion gate." },
-  { q: "A team wants new models promoted only after a human sign-off following a canary. What fits?", opts: ["Auto-deploy every pipeline run", "Email attachments of model files", "Skip the canary", "Staged CD with approvals (Cloud Build / Cloud Deploy) and Model Registry aliases"], a: 3, why: "Approvals and aliases control promotion." }
+  { q: "A team wants new models promoted only after a human sign-off following a canary. What fits?", opts: ["Auto-deploy every pipeline run", "Email attachments of model files", "Skip the canary", "Staged CD with approvals (Cloud Build / Cloud Deploy) and Model Registry aliases"], a: 3, why: "Approvals and aliases control promotion." },
+  {"q":"In a TFX pipeline, what stops a newly trained model that is worse than the current production model from being pushed to serving?","opts":["ExampleValidator","The Transform component","Evaluator compares it with the last blessed model (found by a Resolver) and only writes a blessing if it passes; Pusher requires the blessing","Pipeline caching"],"a":2,"why":"The Evaluator's change threshold against the baseline produces the blessing that Pusher checks."},
+  {"q":"A team trains PyTorch and XGBoost models and wants managed pipelines with lineage on Google Cloud. Which SDK is the better fit for authoring them?","opts":["Kubeflow Pipelines SDK, run on Agent Platform Pipelines","TFX with TensorFlow Transform","Cloud Scheduler","TensorFlow Serving"],"a":0,"why":"KFP is framework-agnostic; TFX's standard components are built around TensorFlow."},
+  {"q":"A TFX pipeline's StatisticsGen and Transform steps take many hours on several terabytes of data. What is the usual fix?","opts":["Disable ExampleValidator","Use a smaller evaluation split","Switch the Trainer to TPUs","Set beam_pipeline_args so the Beam-based components run on Dataflow"],"a":3,"why":"StatisticsGen, Transform and Evaluator are Apache Beam jobs, and Dataflow scales them out."}
 ];
 
 const scenarios = [
@@ -387,7 +476,14 @@ const cheat = [
   ["Model aliases", "Named pointers (e.g. champion) to registry versions"],
   ["Cloud Deploy", "Managed continuous delivery with approvals"],
   ["Ray on Agent Platform", "Managed Ray clusters"],
-  ["Tabular Workflows", "Configurable AutoML pipelines"]
+  ["Tabular Workflows", "Configurable AutoML pipelines"],
+  ["TFX libraries","TFDV, TensorFlow Transform, TFMA, ML Metadata, TF Serving, Model Card Toolkit on Apache Beam"],
+  ["ExampleGen","Ingest and split data (CsvExampleGen, BigQueryExampleGen)"],
+  ["Resolver (LatestBlessedModelStrategy)","Finds the last blessed model to use as the Evaluator baseline"],
+  ["change_threshold vs value_threshold","Must beat the baseline vs must clear an absolute floor"],
+  ["InfraValidator","Loads the model in TF Serving and sends test requests before pushing"],
+  ["KubeflowV2DagRunner","Compiles a TFX pipeline to run on Agent Platform Pipelines"],
+  ["beam_pipeline_args","Run Beam-based TFX components on Dataflow"]
 ];
 
 const cards = [
@@ -402,7 +498,10 @@ const cards = [
   ["Retrain trigger from monitoring", "Alert → Pub/Sub → pipeline"],
   ["MLOps level 1", "Automated training pipeline (CT)"],
   ["MLOps level 2", "CI/CD of the pipeline itself"],
-  ["Full-pass preprocessing in TF", "TensorFlow Transform"]
+  ["Full-pass preprocessing in TF", "TensorFlow Transform"],
+  ["TFX artifact that gates Pusher","The Evaluator's blessing"],
+  ["TFX vs KFP","TFX for TensorFlow, KFP for any framework"],
+  ["Scale TFX data steps","Beam on Dataflow"]
 ];
 
 const examGotchas = [
