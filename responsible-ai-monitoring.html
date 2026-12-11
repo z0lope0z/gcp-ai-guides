@@ -91,7 +91,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (47 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (50 questions)</a></li>
   </ol>
 </nav>
 
@@ -164,6 +164,52 @@
   <tr><td><strong>Model-specific:</strong> tree gain-based importance, TCAV</td><td>Read the model's internals: split gains in a tree ensemble, or concept directions in a neural network's activations</td></tr>
 </table>
 <div class="note">Aggregated local explanations inherit the local method's requirements. Averaging Integrated Gradients still needs a differentiable model, and averaging Shapley values still depends on the baseline. Use a sample that represents the population, since the global ranking reflects whichever rows you averaged over. Average the <em>absolute</em> attributions: positive and negative effects would otherwise cancel out.</div>
+<h4>Shapley values in depth</h4>
+<p>Shapley values come from cooperative game theory. The features are "players", the prediction is the "payout", and each feature's Shapley value is its average marginal contribution: how much the prediction changes when that feature joins, averaged over every possible order of joining. A feature that is absent takes a <strong>baseline</strong> (background) value.</p>
+<pre><code>φ_i = Σ over subsets S not containing i of  |S|! (n − |S| − 1)! / n!  ×  [ f(S ∪ {i}) − f(S) ]
+
+prediction = baseline prediction + φ_1 + φ_2 + … + φ_n</code></pre>
+<table>
+  <tr><th>Property</th><th>Meaning</th><th>Why it matters</th></tr>
+  <tr><td><strong>Efficiency</strong> (completeness)</td><td>The attributions add up exactly to prediction − baseline prediction</td><td>Every bit of the prediction is accounted for; Integrated Gradients has the same property</td></tr>
+  <tr><td><strong>Symmetry</strong></td><td>Two features that contribute identically get identical values</td><td>No arbitrary favouritism</td></tr>
+  <tr><td><strong>Dummy</strong> (null player)</td><td>A feature that never changes the prediction gets 0</td><td>Unused features aren't credited</td></tr>
+  <tr><td><strong>Additivity</strong></td><td>For an ensemble that sums models, the values are the sum of each model's values</td><td>Works cleanly for tree ensembles</td></tr>
+</table>
+<p>These guarantees are why Shapley values are the default attribution method for tabular data. The cost is computation: exact values need every subset of features (2<sup>n</sup>), so practical tools approximate.</p>
+<table>
+  <tr><th>Variant</th><th>How it gets the values</th><th>Use with</th></tr>
+  <tr><td>Exact enumeration</td><td>Every coalition (the calculator below does this for 3 features)</td><td>Only a handful of features</td></tr>
+  <tr><td><strong>Sampled Shapley</strong> (Agent Platform)</td><td>Samples random feature orderings; <code>path_count</code> sets how many</td><td>Any model, including trees and custom containers</td></tr>
+  <tr><td>KernelSHAP</td><td>Fits a weighted linear model on sampled coalitions</td><td>Any model; slow with many features</td></tr>
+  <tr><td>TreeSHAP</td><td>Exact values in polynomial time using the tree structure</td><td>Tree ensembles (XGBoost, LightGBM, random forests)</td></tr>
+  <tr><td>DeepSHAP / GradientSHAP</td><td>Approximations using the network's structure or gradients</td><td>Neural networks</td></tr>
+</table>
+<table>
+  <tr><th>SHAP plot</th><th>Scope</th><th>Shows</th></tr>
+  <tr><td>Waterfall / force plot</td><td>Local</td><td>How each feature pushes one prediction up or down from the baseline</td></tr>
+  <tr><td>Summary (beeswarm) plot, bar plot of mean |SHAP|</td><td>Global (aggregated)</td><td>Which features matter most overall, and whether high values push predictions up or down</td></tr>
+  <tr><td>Dependence plot</td><td>Global</td><td>A feature's SHAP value against its value; colour reveals interactions</td></tr>
+</table>
+<div class="warn"><strong>Shapley traps.</strong> (1) A Shapley value is a contribution <em>relative to the baseline</em>, not an absolute importance. Say "compared with the average applicant", not "income is worth 0.3". (2) Correlated features: replacing a feature with its baseline can create unrealistic combinations (a 5-year-old with a mortgage), and credit gets split between the correlated pair. (3) Not causal: a positive value means the model relies on the feature, not that changing it in reality changes the outcome. (4) Sampling noise: with too few paths the values vary from run to run; check the approximation error.</div>
+
+<h4>Post-hoc explanations: strengths and limits</h4>
+<p>A <strong>post-hoc</strong> technique explains a model that's already trained, without changing it. Shapley values, LIME, Integrated Gradients, SmoothGrad, XRAI, Grad-CAM, partial dependence, permutation importance, surrogates and counterfactual explanations are all post-hoc. The alternative is an <strong>intrinsically interpretable</strong> (sometimes called ante-hoc or glass-box) model whose structure is the explanation.</p>
+<table>
+  <tr><th></th><th>Intrinsic (glass box)</th><th>Post-hoc (explain a black box)</th></tr>
+  <tr><td>Examples</td><td>Linear and logistic regression, small decision trees, rule lists, GAMs</td><td>SHAP, LIME, Integrated Gradients, XRAI, PDP, surrogates</td></tr>
+  <tr><td>Accuracy</td><td>Can trail complex models on hard problems (often less than expected on tabular data)</td><td>Use the most accurate model and explain it afterwards</td></tr>
+  <tr><td>Faithfulness</td><td>Exact: the explanation <em>is</em> the model</td><td>Approximate: the explanation may not reflect what the model really does</td></tr>
+  <tr><td>Stability</td><td>Same answer every time</td><td>Can vary with sampling, baselines and random seeds</td></tr>
+  <tr><td>Best for</td><td>High-stakes, regulated decisions that need a fully auditable model</td><td>Debugging, feature checks, per-prediction reasons when a complex model is justified</td></tr>
+</table>
+<ul>
+  <li><strong>Fidelity:</strong> how closely the explanation matches the model. Report it for surrogates (agreement rate) and check the approximation error for Shapley and Integrated Gradients.</li>
+  <li><strong>Off-distribution perturbations:</strong> LIME and KernelSHAP feed the model unusual synthetic inputs. A model can behave differently on these, and research has shown models can be built to hide bias from these explainers.</li>
+  <li><strong>Rashomon effect:</strong> several models with equal accuracy can give very different explanations, so an explanation describes <em>this</em> model, not the underlying truth.</li>
+  <li><strong>Disagreement:</strong> SHAP, LIME and Integrated Gradients can rank features differently for the same prediction. Pick one method that fits the model, document it, and use it consistently.</li>
+</ul>
+<div class="key"><strong>Key takeaway.</strong> Post-hoc methods let you keep a complex, accurate model and still explain it, but the explanations are approximations of the model, not proof of causation. When the stem stresses a fully transparent, auditable model for a high-stakes decision, an intrinsically interpretable model is the safer answer. When it stresses explaining individual predictions of an existing complex model, a post-hoc method (on Agent Platform, usually Sampled Shapley for tabular data) is the answer.</div>
 <div class="mn"><strong>Memory hook: "Shapley for any, gradients for nets, regions for pictures, neighbours for analogies."</strong> Sampled Shapley for any model, including trees. Integrated Gradients for differentiable models. XRAI for images. Example-based when you want "it's like these training cases".</div>
 
 <h4>Configuring Explainable AI on Agent Platform</h4>
@@ -651,7 +697,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (47 questions)</h2>
+<h2 id="quiz">12. Practice quiz (50 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -755,7 +801,10 @@ const questions = [
   { q: "A partial dependence plot for 'tenure' is flat, yet the model clearly uses tenure. What could explain this, and what reveals it?", opts: ["The model ignores tenure; remove it", "Opposite effects in different subgroups cancel out in the average; ICE plots show each row's curve", "The baseline is wrong; change it", "Tenure is categorical; use L-infinity"], a: 1, why: "A PDP averages the curves; ICE plots show individual rows, exposing interactions the average hides." },
   { q: "Two highly correlated features both look unimportant in permutation importance, but dropping both hurts the model badly. Why?", opts: ["Permutation importance only works for linear models", "The validation set is too small", "The features have a high approximation error", "Correlated features share credit: shuffling one leaves the other carrying the signal"], a: 3, why: "With correlated features, each can substitute for the other, so each looks weak on its own." },
   { q: "Which tool would you use to see which tokens drove a text classifier's prediction and to test counterfactual rewrites of the input?", opts: ["Learning Interpretability Tool (LIT)", "TensorFlow Data Validation", "Model Monitoring", "XRAI"], a: 0, why: "LIT provides token salience (gradients, Integrated Gradients, LIME) and counterfactual generation for text models." },
-  { q: "A team has per-prediction Integrated Gradients attributions for a neural network and needs a global feature ranking for a model review. What's the standard approach?", opts: ["Use the attributions of the single most confident prediction", "Switch to tree gain-based importance", "Average the absolute attributions per feature over a representative sample", "Sum the raw signed attributions over all rows"], a: 2, why: "Aggregating absolute local attributions over a representative sample gives a global ranking; signed sums let positive and negative effects cancel." }
+  { q: "A team has per-prediction Integrated Gradients attributions for a neural network and needs a global feature ranking for a model review. What's the standard approach?", opts: ["Use the attributions of the single most confident prediction", "Switch to tree gain-based importance", "Average the absolute attributions per feature over a representative sample", "Sum the raw signed attributions over all rows"], a: 2, why: "Aggregating absolute local attributions over a representative sample gives a global ranking; signed sums let positive and negative effects cancel." },
+  { q: "Which property guarantees that a prediction's Shapley values add up to the difference between that prediction and the baseline prediction?", opts: ["Symmetry", "Efficiency (completeness)", "Dummy", "Monotonicity"], a: 1, why: "Efficiency means the attributions fully account for prediction minus baseline." },
+  { q: "A team needs exact Shapley values quickly for a large XGBoost model in a notebook. Which variant fits?", opts: ["KernelSHAP with many samples", "Integrated Gradients", "LIME", "TreeSHAP"], a: 3, why: "TreeSHAP uses the tree structure to compute exact Shapley values in polynomial time." },
+  { q: "A regulator requires the entire credit model to be fully auditable, with explanations that exactly match the model's logic. Which approach best fits?", opts: ["An intrinsically interpretable model such as a scorecard-style logistic regression or small tree", "A deep network with LIME explanations", "A boosted ensemble with a global surrogate tree", "A deep network with attention visualizations"], a: 0, why: "Post-hoc explanations approximate a model; an intrinsically interpretable model's structure is the explanation." }
 ];
 
 const scenarios = [
@@ -848,7 +897,11 @@ const cheat = [
   ["path_count / step_count", "Accuracy knobs for Sampled Shapley / Integrated Gradients and XRAI"],
   ["Completeness", "Baseline prediction + sum of attributions = prediction"],
   ["Aggregated local explanations (hybrid)", "Mean absolute SHAP or Integrated Gradients over a sample = global importance"],
-  ["Tree gain-based importance", "Model-specific global importance from split gains; biased to high-cardinality features"]
+  ["Tree gain-based importance", "Model-specific global importance from split gains; biased to high-cardinality features"],
+  ["Shapley properties", "Efficiency, symmetry, dummy, additivity"],
+  ["KernelSHAP", "Model-agnostic SHAP via weighted linear regression on sampled coalitions"],
+  ["Fidelity (of an explanation)", "How closely it matches the model's actual behaviour"],
+  ["Rashomon effect", "Equally accurate models with very different explanations"]
 ];
 
 const cards = [
@@ -900,7 +953,10 @@ const cards = [
   ["Attention weights as explanation?", "Not faithful on their own"],
   ["Global, model-agnostic techniques", "Partial dependence, permutation importance"],
   ["Global, model-specific techniques", "Tree gain importance, TCAV"],
-  ["Hybrid global technique", "Aggregate local explanations (mean |SHAP| or |IG|)"]
+  ["Hybrid global technique", "Aggregate local explanations (mean |SHAP| or |IG|)"],
+  ["Shapley value is relative to…", "The baseline (background) prediction"],
+  ["Exact, fast Shapley for trees", "TreeSHAP"],
+  ["Post-hoc vs intrinsic: which is exact?", "Intrinsic; post-hoc approximates"]
 ];
 
 const examGotchas = [
