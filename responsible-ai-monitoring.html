@@ -91,7 +91,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (56 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (60 questions)</a></li>
   </ol>
 </nav>
 
@@ -164,6 +164,20 @@
   <tr><td><strong>Model-specific:</strong> tree gain-based importance, TCAV</td><td>Read the model's internals: split gains in a tree ensemble, or concept directions in a neural network's activations</td></tr>
 </table>
 <div class="note">Aggregated local explanations inherit the local method's requirements. Averaging Integrated Gradients still needs a differentiable model, and averaging Shapley values still depends on the baseline. Use a sample that represents the population, since the global ranking reflects whichever rows you averaged over. Average the <em>absolute</em> attributions: positive and negative effects would otherwise cancel out.</div>
+<h4>Saliency maps: gradient-based explanations</h4>
+<p>A <strong>saliency map</strong> scores how much each input element (pixel, token) affects the output, using the model's gradients. The methods form a family, each fixing a weakness of the one before.</p>
+<table>
+  <tr><th>Method</th><th>How it works</th><th>Strength</th><th>Weakness</th></tr>
+  <tr><td><strong>Vanilla gradient</strong></td><td>Size of ∂output/∂input for each pixel or token</td><td>One backward pass; fast</td><td>Noisy, speckled maps; <strong>saturation</strong>: a feature the model relies on can get a near-zero gradient once the output is already confident</td></tr>
+  <tr><td><strong>Gradient × input</strong></td><td>Gradient multiplied by the input value</td><td>Sharper; common for token salience in text</td><td>Still saturates; zero inputs always get zero</td></tr>
+  <tr><td><strong>SmoothGrad</strong></td><td>Average the gradient maps of many copies of the input with small random noise added</td><td>Much less noise; can be combined with any gradient method (Agent Platform: <code>smooth_grad_config</code>)</td><td>More compute (one pass per noisy copy); noise level needs tuning</td></tr>
+  <tr><td><strong>Integrated Gradients</strong></td><td>Average gradients along a path from a baseline to the input, times (input − baseline)</td><td>Fixes saturation; attributions add up to prediction − baseline (completeness)</td><td>Baseline choice matters; needs <code>step_count</code> passes</td></tr>
+  <tr><td><strong>Grad-CAM</strong></td><td>Weights the last convolutional layer's feature maps by their gradients</td><td>Class-specific, clean coarse heat map</td><td>Low resolution; CNNs only</td></tr>
+  <tr><td><strong>XRAI</strong></td><td>Integrated Gradients summed over image segments, ranked</td><td>Readable regions instead of pixels</td><td>Images only; slower</td></tr>
+</table>
+<div class="warn"><strong>Sanity checks.</strong> Research showed some saliency methods produce nearly the same map even after the model's weights are randomized: they act like edge detectors rather than explaining the model. Prefer methods that pass these checks (Integrated Gradients, SmoothGrad-smoothed gradients), and test that the map changes when the model changes.</div>
+<div class="mn"><strong>Memory hook: "Vanilla is noisy, Smooth averages noise, Integrated fixes saturation, Grad-CAM goes coarse, XRAI goes regional."</strong></div>
+
 <h4>Image and concept explanations up close: XRAI and TCAV</h4>
 <table>
   <tr><th></th><th>XRAI (eXplanation with Ranked Area Integrals)</th><th>TCAV (Testing with Concept Activation Vectors)</th></tr>
@@ -297,8 +311,65 @@ prediction = baseline prediction + φ_1 + φ_2 + … + φ_n</code></pre>
   <li><strong>Completeness:</strong> for Shapley and Integrated Gradients, baseline prediction + sum of attributions ≈ the prediction. The response reports an <strong>approximation error</strong>; if it's high, raise <code>path_count</code> or <code>step_count</code>.</li>
   <li><strong>Model support:</strong> Sampled Shapley works with any model, including tree ensembles and custom containers. Integrated Gradients and XRAI need a differentiable model (in practice, TensorFlow). AutoML tabular and image models come with explanations available.</li>
   <li><strong>Where you get them:</strong> online with <code>explain</code> on an endpoint, in batch inference, in BigQuery ML with <code>ML.EXPLAIN_PREDICT</code> and <code>ML.GLOBAL_EXPLAIN</code>, and as attribution drift in Model Monitoring.</li>
-  <li><strong>Text models and LLMs:</strong> the open-source <strong>Learning Interpretability Tool (LIT)</strong> from Google's PAIR team shows token salience (gradients, Integrated Gradients, LIME), generates counterfactual inputs, and compares models side by side.</li>
+  <li><strong>Text models and LLMs:</strong> the open-source <strong>Learning Interpretability Tool (LIT)</strong> from Google's PAIR team shows token salience (gradients, Integrated Gradients, LIME), generates counterfactual inputs, and compares models side by side. See below.</li>
 </ul>
+
+<h4>Vertex Explainable AI end to end (now Explainable AI on Agent Platform)</h4>
+<p>Older material and many exam questions say <strong>Vertex Explainable AI</strong>; it's the same service under the Agent Platform name, with the same SDK (<code>google.cloud.aiplatform</code>). Explanations are configured on the <strong>model</strong> when it's uploaded, then requested from the endpoint or a batch job.</p>
+<pre><code>from google.cloud import aiplatform
+from google.cloud.aiplatform import explain
+
+params = explain.ExplanationParameters(
+    {"sampled_shapley_attribution": {"path_count": 10}})     # or integrated_gradients_attribution / xrai_attribution
+metadata = explain.ExplanationMetadata(
+    inputs={"features": {"input_tensor_name": "dense_input"}},  # which inputs to attribute to (and baselines)
+    outputs={"churn_probability": {"output_tensor_name": "dense_2"}})
+
+model = aiplatform.Model.upload(
+    display_name="churn-model",
+    artifact_uri="gs://my-bucket/model/",
+    serving_container_image_uri="us-docker.pkg.dev/vertex-ai/prediction/tf2-cpu.2-15:latest",
+    explanation_parameters=params,
+    explanation_metadata=metadata)
+endpoint = model.deploy(machine_type="n1-standard-4")
+
+resp = endpoint.explain(instances=[{"tenure": 3, "plan": "basic", "tickets": 5}])
+attr = resp.explanations[0].attributions[0]
+print(attr.baseline_output_value, attr.instance_output_value, attr.approximation_error)
+print(attr.feature_attributions)                               # one value per feature
+
+# Batch: explanations for every row
+model.batch_predict(job_display_name="churn-explain", gcs_source="gs://my-bucket/rows.jsonl",
+                    gcs_destination_prefix="gs://my-bucket/out/", generate_explanation=True)</code></pre>
+<table>
+  <tr><th>Fact</th><th>Detail</th></tr>
+  <tr><td>Where it's configured</td><td>On the model (upload), not on the endpoint; a per-request override can change parameters such as <code>path_count</code> for testing</td></tr>
+  <tr><td>Two families</td><td><strong>Feature-based</strong> (Sampled Shapley, Integrated Gradients, XRAI) and <strong>example-based</strong> (nearest neighbours)</td></tr>
+  <tr><td>Response contents</td><td>Baseline output, instance output, attribution per feature, approximation error</td></tr>
+  <tr><td>AutoML models</td><td>Tabular and image models support explanations without writing metadata yourself</td></tr>
+  <tr><td>Other surfaces</td><td>BigQuery ML <code>ML.EXPLAIN_PREDICT</code> / <code>ML.GLOBAL_EXPLAIN</code>; attribution drift in Model Monitoring; Agent Platform console visualizations for images</td></tr>
+  <tr><td>Cost and latency</td><td><code>explain</code> calls are slower and more expensive than <code>predict</code>; request explanations only where needed, and lower <code>path_count</code> or <code>step_count</code> if the approximation error stays acceptable</td></tr>
+</table>
+
+<h4>Learning Interpretability Tool (LIT)</h4>
+<p><strong>LIT</strong> is an open-source, browser-based tool from Google's People + AI Research (PAIR) team for understanding models, especially <strong>text models and LLMs</strong>, though it also handles images and tabular data. It runs in a notebook (Colab, Workbench) or as a standalone server, and works with any framework through small Python wrappers for the model and dataset.</p>
+<table>
+  <tr><th>LIT module</th><th>What it shows</th></tr>
+  <tr><td>Salience maps</td><td>Token importance by gradient norm, gradient × input, Integrated Gradients or LIME; <strong>sequence salience</strong> for LLM prompts (which parts of the prompt drove the generated text)</td></tr>
+  <tr><td>Attention visualization</td><td>Attention heads per layer (inspect, but don't treat as an explanation by itself)</td></tr>
+  <tr><td>Embedding projector</td><td>Datapoints plotted with UMAP or PCA to spot clusters and outliers</td></tr>
+  <tr><td>Metrics and slicing</td><td>Performance per slice and confusion matrices</td></tr>
+  <tr><td>Datapoint editor and counterfactual generators</td><td>Edit an input or auto-generate variants (word swaps, scrambling, back-translation) and compare predictions</td></tr>
+  <tr><td>Side-by-side comparison</td><td>Two models, or two versions of a prompt, on the same inputs</td></tr>
+  <tr><td>TCAV</td><td>Concept-based testing built in</td></tr>
+</table>
+<table>
+  <tr><th></th><th>What-If Tool (WIT)</th><th>Learning Interpretability Tool (LIT)</th></tr>
+  <tr><td>Best for</td><td>Tabular classification and regression</td><td>Text models and LLMs (also images, tabular)</td></tr>
+  <tr><td>Signature features</td><td>Threshold tuning, cost ratio, fairness strategies per slice, partial dependence</td><td>Token and sequence salience, counterfactual text generation, embeddings, model comparison</td></tr>
+  <tr><td>Shared</td><td colspan="2">Open source from PAIR, notebook-friendly, datapoint editing, slicing; neither is a managed Agent Platform service</td></tr>
+</table>
+<div class="warn"><strong>Exam traps.</strong> (1) For "which words drove this text prediction" or "which part of the prompt drove this LLM output", LIT's salience is the fit, not WIT (tabular) or XRAI (images). (2) LIT is a debugging and analysis tool, not a production service: for explanations served with predictions, use Explainable AI on Agent Platform. (3) Attention views in LIT are for inspection; salience methods are the explanation.</div>
 
 <h4>Which technique for which question</h4>
 <table>
@@ -769,7 +840,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (56 questions)</h2>
+<h2 id="quiz">12. Practice quiz (60 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -883,7 +954,11 @@ const questions = [
   { q: "Auditors want to find which visual concepts an image classifier relies on, without deciding in advance which concepts to test. Which technique fits?", opts: ["TCAV with hand-collected concept sets", "Permutation importance on pixels", "Grad-CAM on one image", "Automatic concept-based explanations (ACE), which segment and cluster image patches into concepts and score them with TCAV"], a: 3, why: "ACE discovers concepts automatically, so it can surface ones nobody thought to test." },
   { q: "A team suspects many images in its training set are mislabelled and wants Agent Platform to help find them. Which explanation type fits best?", opts: ["Sampled Shapley attributions", "Example-based explanations: flag examples whose nearest neighbours mostly have a different label", "XRAI heat maps", "Permutation importance"], a: 1, why: "Example-based explanations return nearest training examples in embedding space; label disagreement with neighbours signals mislabelling." },
   { q: "What does a model need before you can configure example-based explanations on Agent Platform?", opts: ["Gradients for every input pixel", "A tree structure", "A concept bottleneck", "An output that produces an embedding (latent representation) for each input"], a: 3, why: "Agent Platform indexes example embeddings with Vector Search and finds the nearest neighbours of each input's embedding." },
-  { q: "A medical model must let doctors see and correct intermediate findings like 'bone spur present' before the final diagnosis. Which approach fits?", opts: ["A concept bottleneck model", "TCAV after training", "Example-based explanations", "Grad-CAM"], a: 0, why: "A concept bottleneck model predicts human concepts first, then the label from them, so experts can read and intervene on the concepts." }
+  { q: "A medical model must let doctors see and correct intermediate findings like 'bone spur present' before the final diagnosis. Which approach fits?", opts: ["A concept bottleneck model", "TCAV after training", "Example-based explanations", "Grad-CAM"], a: 0, why: "A concept bottleneck model predicts human concepts first, then the label from them, so experts can read and intervene on the concepts." },
+  { q: "Vanilla gradient saliency maps for an image model are speckled and hard to read. Which change most directly reduces the noise?", opts: ["Switch to permutation importance", "Use SmoothGrad: average gradient maps over noisy copies of the input", "Lower the classification threshold", "Use tree gain importance"], a: 1, why: "SmoothGrad averages out the gradient noise by adding small random noise to many input copies." },
+  { q: "A feature the model clearly relies on gets near-zero vanilla gradient because the prediction is already confident. Which method addresses this saturation?", opts: ["Gradient × input", "Attention weights", "Integrated Gradients, which accumulates gradients along a path from a baseline", "LIME with fewer samples"], a: 2, why: "Integrated Gradients integrates gradients over the path, capturing contributions that a single local gradient misses." },
+  { q: "A team wants to see which parts of a long prompt drove an LLM's generated answer and compare two prompt versions side by side. Which tool fits?", opts: ["What-If Tool", "XRAI", "Model Monitoring", "Learning Interpretability Tool (LIT) with sequence salience"], a: 3, why: "LIT provides sequence salience for LLM prompts and side-by-side comparison." },
+  { q: "Where are Vertex Explainable AI (Explainable AI on Agent Platform) feature attributions configured?", opts: ["On the model at upload, with explanation parameters and metadata", "Only in the Cloud Console after deployment", "In the endpoint's traffic split", "In the training job's worker pool spec"], a: 0, why: "Explanation parameters and metadata are part of the model resource; endpoints then serve explain requests." }
 ];
 
 const scenarios = [
@@ -990,7 +1065,15 @@ const cheat = [
   ["Example-based config", "Embedding output in metadata, examples in Cloud Storage, neighbor_count, FAST / PRECISE preset"],
   ["Concept bottleneck model", "Intrinsic: predict human concepts first, then the label"],
   ["Influence functions", "Training examples that most changed a prediction"],
-  ["Prototypes and criticisms", "Representative examples and poorly represented ones"]
+  ["Prototypes and criticisms", "Representative examples and poorly represented ones"],
+  ["Vanilla gradient saliency", "|d output / d input|; fast but noisy and saturates"],
+  ["Saturation", "Relied-on feature gets ~0 gradient once output is confident; Integrated Gradients fixes it"],
+  ["Saliency sanity checks", "Map should change when model weights are randomized"],
+  ["Vertex Explainable AI", "Old name for Explainable AI on Agent Platform; same SDK"],
+  ["explain() response", "Baseline output, instance output, feature attributions, approximation error"],
+  ["generate_explanation=True", "Batch inference with explanations"],
+  ["LIT modules", "Salience, attention, embeddings, slicing, counterfactuals, comparison, TCAV"],
+  ["WIT vs LIT", "Tabular thresholds and fairness vs text/LLM salience and counterfactuals"]
 ];
 
 const cards = [
@@ -1051,7 +1134,11 @@ const cards = [
   ["TCAV vs ACE", "Concepts you define vs concepts discovered automatically"],
   ["Example-based explanations need…", "A model output that's an embedding"],
   ["All nearest neighbours are far away means…", "Input is unlike training data; treat prediction with caution"],
-  ["Concept-based method that's intrinsic", "Concept bottleneck model"]
+  ["Concept-based method that's intrinsic", "Concept bottleneck model"],
+  ["Noisy gradient maps: fix?", "SmoothGrad"],
+  ["Gradient saturation: fix?", "Integrated Gradients"],
+  ["Which prompt parts drove an LLM output?", "LIT sequence salience"],
+  ["Explanations configured on…", "The model, at upload"]
 ];
 
 const examGotchas = [
@@ -1083,7 +1170,8 @@ const drill = [
   { s: "A sentiment model scores 'my wife cooked' and 'my husband cooked' differently, and it can be retrained.", o: "Retrain with counterfactual logit pairing on term-swapped pairs and track the flip rate.", ok: true, why: "The prediction depends on a swappable term, which is exactly what CLP penalizes." },
   { s: "Explain individual predictions of a gradient-boosted tree model deployed on an Agent Platform endpoint.", o: "Configure the model with Integrated Gradients attributions.", ok: false, why: "Integrated Gradients needs a differentiable model. Trees have no gradients; use Sampled Shapley." },
   { s: "Report the five most influential features across the whole model to a risk committee, for a model type that may change.", o: "Average absolute Shapley values over a representative sample (or use permutation importance on validation data).", ok: true, why: "Both give global, model-agnostic importance; a single local explanation wouldn't." },
-  { s: "Show loan officers similar past applications for each new prediction from a neural network that outputs an embedding.", o: "Configure example-based explanations with the embedding output and the training examples.", ok: true, why: "Example-based explanations return the nearest training examples in the model's embedding space." }
+  { s: "Show loan officers similar past applications for each new prediction from a neural network that outputs an embedding.", o: "Configure example-based explanations with the embedding output and the training examples.", ok: true, why: "Example-based explanations return the nearest training examples in the model's embedding space." },
+  { s: "Serve per-prediction feature attributions to a production loan app alongside each prediction.", o: "Run the Learning Interpretability Tool server next to the endpoint and query it for each request.", ok: false, why: "LIT is an analysis and debugging tool. For explanations served with predictions, configure Explainable AI on the model and call explain on the endpoint." }
 ];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
