@@ -97,7 +97,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (63 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (64 questions)</a></li>
   </ol>
 </nav>
 
@@ -433,6 +433,51 @@ model.batch_predict(job_display_name="churn-explain", gcs_source="gs://my-bucket
   <tr><td>Other surfaces</td><td>BigQuery ML <code>ML.EXPLAIN_PREDICT</code> / <code>ML.GLOBAL_EXPLAIN</code>; attribution drift in Model Monitoring; Agent Platform console visualizations for images</td></tr>
   <tr><td>Cost and latency</td><td><code>explain</code> calls are slower and more expensive than <code>predict</code>; request explanations only where needed, and lower <code>path_count</code> or <code>step_count</code> if the approximation error stays acceptable</td></tr>
 </table>
+
+<h4 id="xaisig">Explanation signatures: telling Explainable AI which tensors to use</h4>
+<p>A TensorFlow SavedModel exposes one or more <strong>signatures</strong>: named functions with typed inputs and outputs. <code>serving_default</code> is the one used by <code>predict</code>. Explainable AI needs to know <em>which input tensor</em> to attribute to and <em>which output tensor</em> to explain, and gradient-based methods need a path from that input to that output that gradients can flow through. <code>ExplanationMetadata</code> connects the explanation to the right tensors.</p>
+<table>
+  <tr><th>Piece</th><th>What it is</th></tr>
+  <tr><td>Serving signature (<code>serving_default</code>)</td><td>The function the endpoint calls. Its input and output names are what <code>input_tensor_name</code> and <code>output_tensor_name</code> usually refer to</td></tr>
+  <tr><td>Finding the names</td><td><code>saved_model_cli show --dir MODEL_DIR --all</code>, or in Python <code>loaded.signatures["serving_default"].structured_input_signature</code> and <code>.structured_outputs</code></td></tr>
+  <tr><td>TensorFlow 2 shortcut</td><td>For TensorFlow 2 models, the inputs and outputs in the metadata can be left empty and are inferred from the serving signature. Set them when the model has several inputs or outputs, or needs the image setup below</td></tr>
+  <tr><td><code>input_baselines</code></td><td>The "nothing" input that attributions are measured against (all zeros, a black image, the training median)</td></tr>
+  <tr><td><code>modality</code>, <code>encoding</code></td><td><code>modality: "image"</code> for image inputs. <code>encoding</code> describes how a feature is packed into the tensor: <code>IDENTITY</code>, <code>BAG_OF_FEATURES</code> or <code>INDICATOR</code> (with <code>index_feature_mapping</code> naming each position), or <code>COMBINED_EMBEDDING</code></td></tr>
+  <tr><td><code>encoded_tensor_name</code></td><td>For categorical or text inputs that pass through an embedding: integer IDs have no gradient, so attributions are computed on the embedding tensor and summed back to the original feature</td></tr>
+  <tr><td><code>output_tensor_name</code> and <code>index_display_name_mapping</code></td><td>Which output to explain, and class names for a multi-class output</td></tr>
+</table>
+<h4>The image problem, and the extra signatures</h4>
+<p>Image models are often served with a signature that takes <strong>base64-encoded JPEG bytes</strong> and decodes and resizes them inside the model. Gradients can't flow through decoding a string, so Integrated Gradients and XRAI can't attribute to the bytes. The usual fix is to export <strong>extra signatures</strong> next to <code>serving_default</code>: one that only does the preprocessing, and one that takes the decoded float image tensor and runs the model. The explanation metadata then points at the input of that second, differentiable function, so attributions land on pixels.</p>
+<pre><code>@tf.function(input_signature=[tf.TensorSpec([None], tf.string)])
+def preprocess_fn(bytes_inputs):                       # base64 JPEG bytes in, float pixels out (not differentiable)
+    return {"numpy_inputs": tf.map_fn(decode_and_resize, bytes_inputs, fn_output_signature=tf.float32)}
+
+@tf.function(input_signature=[tf.TensorSpec([None], tf.string)])
+def serving_fn(bytes_inputs):                          # what predict() calls
+    images = preprocess_fn(bytes_inputs)
+    return {"prob": m_call(**images)}
+
+@tf.function(input_signature=[tf.TensorSpec([None, 224, 224, 3], tf.float32, name="numpy_inputs")])
+def m_call(numpy_inputs):                              # pixels in, probabilities out: gradients flow here
+    return model(numpy_inputs)
+
+tf.saved_model.save(model, "gs://BUCKET/model", signatures={
+    "serving_default": serving_fn,
+    "xai_preprocess": preprocess_fn,                   # Explainable AI decodes the request with this
+    "xai_model": m_call,                               # and attributes to this function's input
+})
+
+# Metadata points at the differentiable input and the output being explained
+metadata = explain.ExplanationMetadata(
+    inputs={"image": {"input_tensor_name": "numpy_inputs", "modality": "image"}},
+    outputs={"prob": {"output_tensor_name": "prob"}})</code></pre>
+<ul>
+  <li><strong>Symptom</strong>: Integrated Gradients or XRAI attributions come back empty or all zeros, or the upload rejects the metadata, for an image model that accepts base64 strings. <strong>Cause</strong>: the explained input is the string tensor, before decoding. <strong>Fix</strong>: export the <code>xai_preprocess</code> and <code>xai_model</code> signatures and point <code>input_tensor_name</code> at the float image input.</li>
+  <li><strong>Sampled Shapley</strong> doesn't need gradients, so it has no differentiability requirement. It still needs to know which inputs are features.</li>
+  <li><strong>AutoML</strong> models and models from the prebuilt <strong>TensorFlow</strong> containers have this handled or inferred. For custom containers and non-TensorFlow models, plan on Sampled Shapley (or example-based explanations), configured through the metadata.</li>
+</ul>
+<div class="note">The exact signature names follow Google's Explainable AI image samples, and API details shift between releases. What to remember: <strong>explanations attach to named tensors in a signature</strong>; gradient methods need a differentiable path from that input; and image models served from bytes export a separate signature that takes pixels.</div>
+<div class="mn"><strong>Bytes have no gradients: give XAI a signature that takes pixels.</strong></div>
 
 <h4>Learning Interpretability Tool (LIT)</h4>
 <p><strong>LIT</strong> is an open-source, browser-based tool from Google's People + AI Research (PAIR) team for understanding models, especially <strong>text models and LLMs</strong>, though it also handles images and tabular data. It runs in a notebook (Colab, Workbench) or as a standalone server, and works with any framework through small Python wrappers for the model and dataset.</p>
@@ -970,7 +1015,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (63 questions)</h2>
+<h2 id="quiz">12. Practice quiz (64 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -1092,7 +1137,8 @@ const questions = [
   { q: "Where are Vertex Explainable AI (Explainable AI on Agent Platform) feature attributions configured?", opts: ["On the model at upload, with explanation parameters and metadata", "Only in the Cloud Console after deployment", "In the endpoint's traffic split", "In the training job's worker pool spec"], a: 0, why: "Explanation parameters and metadata are part of the model resource; endpoints then serve explain requests." },
   {"q":"A bank's model card was written at launch, but the model has been retrained eleven times since and reviewers no longer trust it. What's the most sustainable fix?","opts":["Rewrite the card by hand once a year","Delete the card and rely on Model Registry labels","Generate the card in the training pipeline from ML Metadata (for example with the Model Card Toolkit), adding the human-written sections, so each version gets its own card","Add more hyperparameters to the README"],"a":2,"why":"Generating the card from pipeline statistics and sliced evaluation keeps it versioned with the model; people still write intended use, limitations and risks."},
   {"q":"Reviewers want to know how a training dataset was collected and labelled, who annotated it, which groups are under-represented and which uses it is unsuitable for. Which artifact is designed for this?","opts":["A model card's metrics section","A data card (or datasheet for datasets)","A TensorBoard log","A Model Monitoring alert"],"a":1,"why":"Data cards and datasheets document a dataset's origin, labelling, gaps and intended uses."},
-  {"q":"A model card reports 94% accuracy and nothing else under quantitative analysis. What is the most important thing missing for transparency?","opts":["The training machine type","The learning rate schedule","The size of the Docker image","Metrics broken down by relevant groups and their intersections"],"a":3,"why":"Disaggregated, intersectional evaluation reveals gaps that one overall number hides."}
+  {"q":"A model card reports 94% accuracy and nothing else under quantitative analysis. What is the most important thing missing for transparency?","opts":["The training machine type","The learning rate schedule","The size of the Docker image","Metrics broken down by relevant groups and their intersections"],"a":3,"why":"Disaggregated, intersectional evaluation reveals gaps that one overall number hides."},
+  {"q":"A TensorFlow image classifier is served with a signature that accepts base64-encoded JPEG strings. Integrated Gradients explanations come back empty. What should the team change?","opts":["Raise step_count to 300","Switch the endpoint to a GPU machine type","Export additional signatures (a preprocessing function and a model function that takes decoded float pixels) and point the explanation metadata's input at the pixel tensor","Turn on request-response logging"],"a":2,"why":"Gradients can't flow through string decoding; attributions must be computed on a differentiable float input."}
 ];
 
 const scenarios = [
@@ -1212,7 +1258,11 @@ const cheat = [
   ["Model card sections","Details, intended use, factors, metrics, data, quantitative analyses, ethics, caveats"],
   ["Disaggregated / intersectional evaluation","Metrics per group and per combination of groups in a model card"],
   ["Model Card Toolkit (MCT)","Python library: scaffold, auto-fill from ML Metadata, render HTML/Markdown"],
-  ["ModelCardGenerator","TFX component that writes a model card from StatisticsGen, Evaluator and Pusher outputs"]
+  ["ModelCardGenerator","TFX component that writes a model card from StatisticsGen, Evaluator and Pusher outputs"],
+  ["Explanation signatures (xai_preprocess / xai_model)","Extra SavedModel signatures so gradient methods attribute to decoded pixels, not base64 bytes"],
+  ["input_tensor_name / output_tensor_name","Tensors in the signature that explanations attribute to and explain"],
+  ["encoded_tensor_name","Attribute to the embedding tensor for categorical or text IDs"],
+  ["saved_model_cli show --all","List a SavedModel's signatures and tensor names"]
 ];
 
 const cards = [
@@ -1281,7 +1331,8 @@ const cards = [
   ["Documents a dataset's origin, labelling and gaps","Data card / datasheet"],
   ["Documents a model's intended use and per-group results","Model card"],
   ["Keep model cards current automatically","Model Card Toolkit in the pipeline"],
-  ["Model card section that exposes hidden gaps","Quantitative analyses (disaggregated)"]
+  ["Model card section that exposes hidden gaps","Quantitative analyses (disaggregated)"],
+  ["Image model takes base64; IG returns nothing","Add xai signatures that take float pixels"]
 ];
 
 const examGotchas = [
