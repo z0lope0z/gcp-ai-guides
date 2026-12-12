@@ -81,7 +81,7 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Section 6 · 6.1, 6.2</span></div>
 <h1>Security, responsible AI, explainability and monitoring</h1>
-<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), privacy-preserving training (differential privacy, DP-SGD, federated learning), responsible AI and fairness, data cards, model cards and the Model Card Toolkit, the What-If Tool, detecting data bias and model bias in pipelines with the managed bias components, Explainable AI and the wider map of interpretability techniques (SHAP, LIME, permutation importance, PDP and ICE, Integrated Gradients, XRAI, Grad-CAM, surrogates, LIT), MinDiff and counterfactual logit pairing, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
+<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), privacy-preserving training (differential privacy, DP-SGD, federated learning, TensorFlow Federated) and attacks (membership inference, sensitive property breach, poisoning), responsible AI and fairness, data cards, model cards and the Model Card Toolkit, the What-If Tool, detecting data bias and model bias in pipelines with the managed bias components, Explainable AI and the wider map of interpretability techniques (SHAP, LIME, permutation importance, PDP and ICE, Integrated Gradients, XRAI, Grad-CAM, surrogates, LIT), MinDiff and counterfactual logit pairing, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
@@ -97,7 +97,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (68 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (72 questions)</a></li>
   </ol>
 </nav>
 
@@ -207,6 +207,106 @@ model.fit(x_train, y_train, epochs=15, batch_size=256)
   <li><strong>Tools</strong>: TensorFlow Federated (TFF) for research and simulation, Flower (framework-agnostic), and NVIDIA FLARE (common for cross-silo healthcare).</li>
   <li><strong>On Google Cloud</strong>: there isn't a one-click managed federated training service in Agent Platform. Google publishes a reference architecture for federated learning on <strong>GKE</strong> (isolated, per-tenant workloads for cross-silo and cross-device). When several organizations must compute together on sensitive data inside a trusted, attested environment, <strong>Confidential Space</strong> (Confidential Computing) is the related option.</li>
 </ul>
+
+<h4 id="tff">TensorFlow Federated (TFF)</h4>
+<p><strong>TensorFlow Federated</strong> is Google's open-source framework for experimenting with federated learning and other computations on decentralized data. Its main use is <strong>research and simulation</strong>: you simulate many clients on one machine or a cluster, using datasets that are already split by client, and test algorithms, aggregators and privacy settings before building a real deployment. It isn't an on-device runtime for phones.</p>
+<table>
+  <tr><th>Layer</th><th>What it gives you</th><th>Typical names</th></tr>
+  <tr><td><strong>Federated Learning API</strong> (<code>tff.learning</code>)</td><td>Ready-made federated training and evaluation for Keras models</td><td><code>tff.learning.models.from_keras_model</code>, <code>tff.learning.algorithms.build_weighted_fed_avg</code> (FedAvg), federated evaluation</td></tr>
+  <tr><td><strong>Federated Core</strong> (FC)</td><td>Lower-level building blocks for writing your own federated algorithm: values <em>placed</em> at clients or at the server, and operations that move or combine them</td><td><code>tff.federated_computation</code>, placements <code>tff.CLIENTS</code> / <code>tff.SERVER</code>, <code>tff.federated_broadcast</code>, <code>tff.federated_mean</code>, <code>tff.federated_sum</code></td></tr>
+  <tr><td><strong>Aggregators</strong> (<code>tff.aggregators</code>)</td><td>Pluggable ways to combine client updates</td><td>Robust aggregation (clipping and zeroing outlier updates), differentially private aggregation (<code>tff.learning.dp_aggregator</code>), secure sum, compression</td></tr>
+  <tr><td><strong>Simulation</strong> (<code>tff.simulation</code>)</td><td>Federated datasets and client sampling for experiments</td><td>Federated EMNIST (handwriting split by writer), Stack Overflow (split by user), Shakespeare (split by character)</td></tr>
+</table>
+<pre><code>import tensorflow as tf
+import tensorflow_federated as tff
+
+emnist_train, emnist_test = tff.simulation.datasets.emnist.load_data()   # already split by writer
+
+def model_fn():
+    return tff.learning.models.from_keras_model(
+        build_keras_model(),                               # an uncompiled Keras model
+        input_spec=element_spec,
+        loss=tf.keras.losses.SparseCategoricalCrossentropy(),
+        metrics=[tf.keras.metrics.SparseCategoricalAccuracy()])
+
+fedavg = tff.learning.algorithms.build_weighted_fed_avg(
+    model_fn,
+    client_optimizer_fn=tff.learning.optimizers.build_sgdm(learning_rate=0.02),   # local training
+    server_optimizer_fn=tff.learning.optimizers.build_sgdm(learning_rate=1.0),    # applying the average
+    model_aggregator=tff.learning.robust_aggregator())     # clip and zero outlier updates
+    # or: tff.learning.dp_aggregator(noise_multiplier=1.0, clients_per_round=50) for user-level DP
+
+state = fedavg.initialize()
+for round_num in range(1, 101):
+    clients = sample_clients(emnist_train, num_clients=50)   # list of per-client tf.data.Datasets
+    result = fedavg.next(state, clients)
+    state = result.state
+    print(round_num, result.metrics["client_work"]["train"])
+
+# Federated Core: a computation that averages a value held by the clients
+@tff.federated_computation(tff.FederatedType(tf.float32, tff.CLIENTS))
+def mean_reading(readings):
+    return tff.federated_mean(readings)                    # the result is placed at the server</code></pre>
+<ul>
+  <li><strong>Two optimizers</strong>: the client optimizer trains locally on each device; the server optimizer applies the averaged update to the global model. Tuning both, and the number of clients per round, is most of the work.</li>
+  <li><strong>The aggregator is where privacy and robustness plug in</strong>: swap in a DP aggregator for user-level differential privacy, or a robust aggregator to limit poisoned updates, without changing the model code.</li>
+  <li><strong>Placement types</strong> make data movement explicit: a value of type <code>float32@CLIENTS</code> stays on the clients until a federated operation such as <code>federated_mean</code> combines it at the server.</li>
+</ul>
+<div class="note">TFF's API names have changed between releases (for example, older code uses <code>tff.learning.build_federated_averaging_process</code>). Expect questions on the concepts: simulation vs production, client and server optimizers, federated averaging, and plugging in DP, robust or secure aggregation. Flower is a framework-agnostic alternative that also runs in production; NVIDIA FLARE is common for cross-silo healthcare.</div>
+
+<h4 id="attacks">Attacks on ML privacy and integrity</h4>
+<p>Three attack families come up again and again. The first two are about <strong>privacy</strong> (what the model reveals about its training data); the third is about <strong>integrity</strong> (making the model behave as the attacker wants).</p>
+<table>
+  <tr><th>Attack</th><th>Attacker's goal</th><th>What they need</th><th>Main defences</th></tr>
+  <tr><td><strong>Membership inference</strong></td><td>Tell whether a specific record was in the training set</td><td>The record, and query access to the model (often just its confidence scores)</td><td>DP-SGD; less overfitting (regularization, early stopping, more data); return labels or rounded scores instead of full probabilities; audit with a membership inference test</td></tr>
+  <tr><td><strong>Sensitive property breach</strong> (property inference, attribute inference)</td><td>Learn a sensitive fact the model wasn't meant to reveal: a property of the whole training set, or a sensitive attribute of one person</td><td>The model or its outputs, embeddings or (in federated learning) a client's updates, plus partial information about the target</td><td>Don't train on sensitive attributes you don't need; DP; secure aggregation in federated learning; adversarial training to remove the attribute from representations; restrict access to embeddings and raw outputs</td></tr>
+  <tr><td><strong>Poisoning</strong> (data poisoning, model poisoning)</td><td>Degrade the model, or plant a <em>backdoor</em>: normal behaviour except when a trigger appears</td><td>Write access to some training data (data poisoning), or control of a client's update in federated learning (model poisoning)</td><td>Data validation, provenance and access control; robust aggregation and clipping of client updates; DP (bounds any one contributor's influence); backdoor and slice tests on a clean holdout; trusted model sources</td></tr>
+</table>
+
+<h4>Membership inference up close</h4>
+<ul>
+  <li><strong>Why it works</strong>: a model is usually more confident, with lower loss, on examples it was trained on than on new ones. The bigger the gap between training and test performance (overfitting), the easier the attack.</li>
+  <li><strong>How it's done</strong>: the simplest attack thresholds the model's confidence or loss on the target record ("above 0.95 means it was a member"). Stronger attacks train <em>shadow models</em> on similar data to learn what members look like, or compare the target's loss under models trained with and without it (likelihood-ratio attacks).</li>
+  <li><strong>Why it matters</strong>: membership itself can be sensitive. Being in the training set of an HIV-clinic model, or of a model trained on a fraud watch list, reveals something about you.</li>
+  <li><strong>Auditing</strong>: TensorFlow Privacy includes a membership inference test (<code>tensorflow_privacy.privacy.privacy_tests.membership_inference_attack</code>). You give it the model's losses or logits on training and held-out data, and it reports the attack's AUC and the attacker's advantage, overall and per slice. Run it before release, and again after enabling DP to show the risk fell.</li>
+  <li><strong>Measures</strong>: attack <strong>AUC</strong> of 0.5 is guessing, 1.0 is perfect. <strong>Attacker advantage</strong> = true positive rate − false positive rate at the best threshold (0 means no leakage). DP with privacy budget ε mathematically caps how much any membership attack can gain.</li>
+</ul>
+
+<h4>Sensitive property breach up close</h4>
+<ul>
+  <li><strong>Property inference (about the dataset)</strong>: from a model's parameters or behaviour, an attacker learns a global property the owner didn't intend to share. Examples: the proportion of women in a speech dataset, that a hospital's training data is dominated by one condition, or that a company's emails mention an unannounced product.</li>
+  <li><strong>Attribute inference (about a person)</strong>: knowing some of someone's features, the attacker uses the model to infer a sensitive one (health status, sexual orientation, income). Embeddings are a frequent leak: user or text embeddings can encode attributes that were never meant to be outputs.</li>
+  <li><strong>In federated learning</strong>: one client's update can reveal properties of that client's data, and gradient-leakage attacks can partly reconstruct training examples from gradients. This is why secure aggregation (the server only sees sums) and DP matter even though raw data never leaves the device.</li>
+  <li><strong>Defences</strong>: minimize the sensitive columns used, apply DP, aggregate securely, limit what the API returns (no raw embeddings or full probability vectors for untrusted callers), and test by training a probe that tries to predict the sensitive attribute from the model's embeddings. If the probe succeeds, the information is in there.</li>
+</ul>
+
+<h4>Poisoning up close</h4>
+<table>
+  <tr><th>Variant</th><th>How it works</th><th>Example</th></tr>
+  <tr><td>Data poisoning: availability</td><td>Inject or mislabel enough examples to make the model worse overall</td><td>Flipping labels on scraped reviews</td></tr>
+  <tr><td>Data poisoning: targeted / backdoor</td><td>Add a small number of examples with a <em>trigger</em> and the attacker's label. The model behaves normally until the trigger appears</td><td>A sticker on a stop sign makes it read as "speed limit"; a rare phrase flips a spam filter's verdict</td></tr>
+  <tr><td><strong>Model poisoning</strong> (federated learning)</td><td>A malicious client sends a crafted, often scaled-up, update instead of honest local training, so its effect survives averaging</td><td>One phone's update plants a backdoor in a next-word model</td></tr>
+  <tr><td>Supply chain / RAG poisoning</td><td>A tampered pretrained model, dataset or package; or malicious documents placed where a RAG system retrieves them</td><td>A "fine-tuned" checkpoint from an unknown source; a planted web page with injected instructions</td></tr>
+</table>
+<ul>
+  <li><strong>Data side</strong>: restrict who can write training data (IAM), track provenance and lineage, validate statistics and schema (TFDV), look for label anomalies and near-duplicates, and keep a trusted, curated evaluation set.</li>
+  <li><strong>Federated side</strong>: clip each client's update norm, use robust aggregation (coordinate-wise median, trimmed mean, Krum), detect outlier updates, sample many clients per round, and add DP so no one client can move the model far.</li>
+  <li><strong>Model side</strong>: test for backdoors (trigger patterns, per-slice evaluation), and prefer models from trusted sources (Model Garden, your own Artifact Registry with vulnerability scanning) over unknown checkpoints.</li>
+  <li><strong>Gen AI</strong>: screen retrieved and uploaded content with Model Armor, control what gets indexed, and keep source attribution so poisoned documents can be traced and removed.</li>
+</ul>
+<div class="warn">These are three different threats. Membership inference and property breach are <strong>privacy</strong> problems: fix them with DP, less overfitting and less exposed output. Poisoning is an <strong>integrity</strong> problem: fix it with data controls, validation and robust aggregation. Encryption at rest and VPC Service Controls stop data being stolen, but not a model leaking through its own predictions.</div>
+<div class="mn"><strong>Membership: "were you in it?" Property: "what's in it?" Poisoning: "what did someone put in it?"</strong></div>
+
+<h4>Membership inference calculator: how much does overfitting leak?</h4>
+<p>Model the confidence a classifier gives to training members and to unseen records as two normal distributions. A threshold attacker says "member" above the best cut-off. A bigger gap between the two averages means more leakage. Try narrowing the gap, as regularization or DP would.</p>
+<div class="card">
+  <div class="tool">
+    <label>Average confidence on training members<input id="miIn" type="number" min="0" max="1" step="0.01" value="0.95"></label>
+    <label>Average confidence on unseen records<input id="miOut" type="number" min="0" max="1" step="0.01" value="0.80"></label>
+    <label>Spread (standard deviation of confidence)<input id="miSd" type="number" min="0.01" max="1" step="0.01" value="0.10"></label>
+  </div>
+  <div class="outbox mono" id="miOutBox"></div>
+</div>
 
 <h4>Which privacy technique?</h4>
 <table>
@@ -1119,6 +1219,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 <!-- ============================================================ -->
 <h2 id="traps">11. Common gotchas in one list</h2>
 <div class="key"><ol>
+<li><strong>Membership inference and property breach are privacy leaks through the model; poisoning is an integrity attack</strong>. Encryption fixes neither; DP and less overfitting fix the first, data controls and robust aggregation the second.</li>
 <li><strong>Federated alone doesn't guarantee privacy</strong>: add secure aggregation and differential privacy; and smaller epsilon means stronger privacy.</li>
 <li><strong>A model card is documentation, not mitigation</strong>: it records per-group results and limits, so regenerate it for every version.</li>
 <li><strong>Skew baseline is training data; drift baseline is past production.</strong></li>
@@ -1144,7 +1245,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (68 questions)</h2>
+<h2 id="quiz">12. Practice quiz (72 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -1201,7 +1302,8 @@ const traps = [
   "<strong>Gradients for nets, Shapley for trees</strong>; local explains one prediction, not the model; attributions depend on the baseline.",
   "<strong>TCAV tests concepts you name; ACE discovers them</strong>; both are open-source research methods, not Agent Platform Explainable AI options.",
   "<strong>A model card is documentation, not mitigation</strong>: it records per-group results and limits, so regenerate it for every version.",
-  "<strong>Federated alone doesn't guarantee privacy</strong>: add secure aggregation and differential privacy; and smaller epsilon means stronger privacy."
+  "<strong>Federated alone doesn't guarantee privacy</strong>: add secure aggregation and differential privacy; and smaller epsilon means stronger privacy.",
+  "<strong>Membership inference and property breach are privacy leaks through the model; poisoning is an integrity attack</strong>. Encryption fixes neither; DP and less overfitting fix the first, data controls and robust aggregation the second."
 ];
 
 const questions = [
@@ -1272,7 +1374,11 @@ const questions = [
   {"q":"A hospital network wants one diagnostic model trained on scans from 12 hospitals, but regulations forbid any scan leaving its hospital. Which approach fits?","opts":["Federated learning: train locally at each hospital and aggregate only model updates","Copy all scans to one Cloud Storage bucket with CMEK","De-identify the scans with Sensitive Data Protection and centralize them","Train 12 separate models and pick the best"],"a":0,"why":"Federated learning moves the model to the data; only updates leave each site."},
   {"q":"A language model trained on support chats was found to reproduce customers' phone numbers when prompted. The team needs a formal guarantee that the model can't reveal any individual's data. What should they use when retraining?","opts":["A larger model","Federated learning alone","Differentially private training such as DP-SGD (per-example clipping plus calibrated noise)","A lower temperature at inference"],"a":2,"why":"DP-SGD bounds each example's influence and adds noise, giving a formal (epsilon, delta) guarantee against memorization."},
   {"q":"In DP-SGD, what does lowering the target epsilon (for example from 8 to 1) usually mean?","opts":["Weaker privacy and higher accuracy","No change to accuracy","Faster training","Stronger privacy, achieved with more noise, and usually lower accuracy"],"a":3,"why":"Epsilon is the privacy budget: smaller is stronger and needs more noise relative to the clipped signal."},
-  {"q":"A team uses federated averaging on phones and believes user data is fully protected because raw data never leaves devices. What's the main gap?","opts":["Model updates can leak information; add secure aggregation and differential privacy","Phones can't train models","Federated averaging requires sharing raw data","Nothing; federated learning guarantees privacy"],"a":0,"why":"Individual updates can reveal client data; secure aggregation hides them and DP bounds what the aggregate reveals."}
+  {"q":"A team uses federated averaging on phones and believes user data is fully protected because raw data never leaves devices. What's the main gap?","opts":["Model updates can leak information; add secure aggregation and differential privacy","Phones can't train models","Federated averaging requires sharing raw data","Nothing; federated learning guarantees privacy"],"a":0,"why":"Individual updates can reveal client data; secure aggregation hides them and DP bounds what the aggregate reveals."},
+  {"q":"A research team wants to compare federated averaging settings, client counts per round and a differentially private aggregator on a dataset already partitioned by user, before building any production system. Which tool is designed for this?","opts":["TensorFlow Federated simulation with tff.learning","TensorFlow Serving","Cloud Composer","TensorFlow Data Validation"],"a":0,"why":"TFF simulates many clients and lets you plug in aggregators such as DP or robust aggregation."},
+  {"q":"A model returns full probability vectors and has 99% training accuracy but 82% test accuracy. An auditor can tell with high accuracy whether a given patient's record was used in training. Which attack is this, and what reduces it most directly?","opts":["Model poisoning; robust aggregation","Prompt injection; Model Armor","Membership inference; reduce overfitting and train with DP-SGD, and return labels or rounded scores","Data exfiltration; VPC Service Controls"],"a":2,"why":"Membership inference exploits the confidence gap between members and non-members, which overfitting widens."},
+  {"q":"Researchers show that from a speech model's parameters they can estimate the share of female speakers in its private training set, which the company considers confidential. What kind of attack is this?","opts":["Backdoor poisoning","Sensitive property breach (property inference)","Training-serving skew","Membership inference"],"a":1,"why":"Property inference learns a global property of the training data rather than whether one record was present."},
+  {"q":"In a cross-device federated learning system, one client sends very large, crafted updates that plant a backdoor in the global model. Which defences fit best?","opts":["Encrypt the training data at rest","Increase the learning rate","Use a larger model","Clip client update norms, use robust aggregation (median or trimmed mean) and add differential privacy"],"a":3,"why":"Model poisoning is limited by bounding and robustly combining each client's contribution."}
 ];
 
 const scenarios = [
@@ -1406,7 +1512,17 @@ const cheat = [
   ["Secure aggregation","Server sees only the sum of client updates"],
   ["DP-FedAvg","Clip client updates and add noise to the aggregate: user-level DP"],
   ["BigQuery differential privacy","SELECT WITH DIFFERENTIAL_PRIVACY for private aggregate statistics"],
-  ["Membership inference","Attack that tells whether a record was in the training set"]
+  ["Membership inference","Attack that tells whether a record was in the training set"],
+  ["TensorFlow Federated (TFF)","Open-source framework for simulating federated learning and computations"],
+  ["tff.learning / Federated Core","High-level FedAvg API / low-level placements and federated operators"],
+  ["Client vs server optimizer","Local training on each client / applying the averaged update"],
+  ["Shadow model attack","Membership inference using models trained on similar data"],
+  ["Attacker advantage","TPR minus FPR of a membership attack; 0 = no leakage"],
+  ["Sensitive property breach","Model or updates reveal a sensitive property of the data or a person"],
+  ["Attribute inference","Infer one person's sensitive attribute using the model"],
+  ["Data poisoning","Malicious or mislabelled training examples, including backdoor triggers"],
+  ["Model poisoning","Malicious federated client updates"],
+  ["Robust aggregation","Median, trimmed mean or Krum to resist poisoned updates"]
 ];
 
 const cards = [
@@ -1480,7 +1596,12 @@ const cards = [
   ["Data mustn't leave devices or hospitals","Federated learning"],
   ["Model mustn't memorize individuals (formal guarantee)","DP-SGD"],
   ["Smaller epsilon means…","Stronger privacy, usually lower accuracy"],
-  ["Hide individual client updates from the server","Secure aggregation"]
+  ["Hide individual client updates from the server","Secure aggregation"],
+  ["Was this record in the training set?","Membership inference"],
+  ["What property does the training data have?","Sensitive property breach / property inference"],
+  ["Malicious federated client updates","Model poisoning: clip, robust aggregation, DP"],
+  ["Simulate federated learning in research","TensorFlow Federated"],
+  ["Overfitting makes which attack easier?","Membership inference"]
 ];
 
 const examGotchas = [
@@ -1517,7 +1638,9 @@ const drill = [
   {"s":"An auditor asks how the model performs for applicants over 60 compared with everyone else.","o":"Point them to the model card's quantitative analyses, which report metrics per age band.","ok":true,"why":"Disaggregated metrics in the model card are exactly the transparency this question needs."},
   {"s":"A team wants to reduce the recall gap between two groups.","o":"Publish a model card that documents the gap.","ok":false,"why":"A card records the gap but doesn't change it. Mitigate with data fixes, MinDiff or threshold policy, then document the result in the card."},
   {"s":"Regulation forbids patient records leaving each clinic, but a shared model is needed.","o":"Train with federated learning, sending only model updates to the aggregator.","ok":true,"why":"The raw records stay at each clinic; only updates are aggregated."},
-  {"s":"The trained model must not reveal whether any individual was in the training data.","o":"Strip names and IDs with Sensitive Data Protection and train normally.","ok":false,"why":"De-identification protects the table, not the model; models can still memorize rare records. Use DP-SGD for a formal guarantee."}
+  {"s":"The trained model must not reveal whether any individual was in the training data.","o":"Strip names and IDs with Sensitive Data Protection and train normally.","ok":false,"why":"De-identification protects the table, not the model; models can still memorize rare records. Use DP-SGD for a formal guarantee."},
+  {"s":"A model must not reveal whether particular patients were in its training data.","o":"Encrypt the training bucket with CMEK.","ok":false,"why":"Encryption protects stored data, not what the model reveals through its predictions. Reduce overfitting, use DP-SGD and limit exposed scores."},
+  {"s":"Some federated clients may be malicious and try to plant a backdoor.","o":"Clip each client's update and aggregate with a trimmed mean or median.","ok":true,"why":"Bounding and robustly combining updates limits any one client's influence."}
 ];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -1706,6 +1829,22 @@ function faCalc() {
   $("faOut").textContent = L.join("\n");
 }
 wire([[["dpG", "dpC", "dpS", "dpZ"], dpCalc], [["faW", "faN"], faCalc]]);
+function miCalc() {
+  const erf = x => { const t = 1 / (1 + 0.3275911 * Math.abs(x)); const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return x >= 0 ? y : -y; };
+  const Phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
+  const a = Math.min(1, Math.max(0, num("miIn", 0.95))), b = Math.min(1, Math.max(0, num("miOut", 0.8))), s = Math.max(0.01, num("miSd", 0.1));
+  const d = Math.abs(a - b) / s, thr = (a + b) / 2, acc = Phi(d / 2), auc = Phi(d / Math.SQRT2), adv = 2 * acc - 1;
+  const L = [
+    "Separation (gap / spread)       " + d.toFixed(2),
+    "Best threshold                  confidence " + (a >= b ? "> " : "< ") + thr.toFixed(3) + " means \"member\"",
+    "Attack accuracy (50/50 prior)   " + (100 * acc).toFixed(1) + "%   (50% = guessing)",
+    "Attack AUC                      " + auc.toFixed(3) + "     (0.5 = no leakage, 1.0 = total)",
+    "Attacker advantage (TPR - FPR)  " + adv.toFixed(3), ""];
+  L.push(auc < 0.6 ? "Little leakage: members and non-members look almost the same to the model." : auc < 0.75 ? "Moderate leakage: an attacker does noticeably better than chance, especially on outliers." : "High leakage: the model treats its training records very differently. Regularize, stop earlier, add data, use DP-SGD, or return labels instead of scores.");
+  L.push("Real attacks do better on rare or outlier records than this average suggests, so audit per slice.");
+  $("miOutBox").textContent = L.join("\n");
+}
+wire([[["miIn", "miOut", "miSd"], miCalc]]);
 const GAL = (() => {
   const C = { bg: "#17161f", panel: "#262537", panel2: "#2e2d42", line: "#3e3c58", text: "#ece9f5", muted: "#aeaac6", green: "#b5e08f", red: "#f5aab4", blue: "#a7c8f9", amber: "#f8d3a4", purple: "#d4bdf5", teal: "#a6e7d9" };
   const SANS = "-apple-system,Segoe UI,Roboto,sans-serif", MONO = "ui-monospace,Menlo,monospace";
