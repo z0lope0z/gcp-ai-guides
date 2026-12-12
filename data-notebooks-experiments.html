@@ -94,7 +94,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (32 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (35 questions)</a></li>
   </ol>
 </nav>
 
@@ -297,6 +297,56 @@ point-in-time join with labels                               FetchFeatureValues(
   <tr><td>Differential privacy</td><td>No</td><td>Not applicable</td><td>Aggregates or a model, with a formal privacy-accuracy trade-off</td><td>Published statistics; models that mustn't memorize people</td></tr>
 </table>
 <div class="warn"><strong>An unkeyed hash isn't protection.</strong> Phone numbers, card numbers and dates have few enough possible values to hash every one and look up the result. Use a keyed hash or encryption (<code>CryptoHashConfig</code> or <code>CryptoDeterministicConfig</code> with a key wrapped by Cloud KMS), and keep the key away from the people who use the data.</div>
+
+<h4 id="perturb">Data perturbation methods</h4>
+<p><strong>Perturbation</strong> deliberately makes individual values wrong in a controlled way, so a matched record no longer reveals the true value. Aggregate statistics stay usable, either directly or after a correction. It's the main option when a column is too useful to drop or bucket but too sensitive to release exactly.</p>
+<table>
+  <tr><th>Method</th><th>What it does</th><th>Keeps</th><th>Breaks or distorts</th></tr>
+  <tr><td><strong>Random noise addition</strong></td><td>Adds a random amount to each numeric value: <em>additive</em> (x + e, e drawn from a Gaussian or Laplace distribution with mean 0) or <em>multiplicative</em> (x × (1 + e), for skewed values such as income)</td><td>The mean (noise averages out); rough shape of the distribution</td><td>Inflates the variance (by the noise variance); <strong>weakens correlations</strong> and shrinks regression coefficients towards zero (attenuation); can create impossible values (negative ages)</td></tr>
+  <tr><td><strong>Random swap</strong> (data swapping)</td><td>Exchanges the values of one column between randomly paired records, often only within a stratum (same region or age band) so the swaps stay plausible</td><td>That column's <strong>exact distribution</strong>: same values, mean and variance</td><td>The <strong>link to other columns</strong> for swapped rows: correlations fall in proportion to the swap rate</td></tr>
+  <tr><td><strong>Random rounding</strong></td><td>Rounds each value (usually a count) to a multiple of a base b, going up or down at random with probability proportional to closeness. Example, base 5: 13 becomes 15 with probability 3/5 and 10 with probability 2/5</td><td>Unbiased on average (the expected value is the true value); hides small counts such as 1 or 2</td><td>Each value is off by up to b − 1; rounded cells no longer add up exactly to rounded totals</td></tr>
+  <tr><td><strong>Random category mapping</strong> (PRAM, the post-randomization method; randomized response)</td><td>Each category is kept with probability p, or replaced by another category according to a published <em>transition matrix</em></td><td>Category proportions, recoverable <strong>exactly in expectation</strong> by inverting the known matrix</td><td>Individual labels are unreliable; adds label noise to any model trained on that column</td></tr>
+</table>
+<h4>What perturbation does to an ML model</h4>
+<ul>
+  <li><strong>Noise on features</strong> acts like measurement error: weaker signal, attenuated coefficients, slightly worse accuracy. Moderate noise can act as regularization, but that's a side effect, not the goal.</li>
+  <li><strong>Swapping a feature</strong> keeps its distribution, so data validation and skew checks pass, but the model can't learn that feature's true relationship with the label for swapped rows. A high swap rate makes the feature look useless.</li>
+  <li><strong>Perturbing the label</strong> (PRAM on the target) is label noise. If the transition matrix is published, noise-aware losses or reweighting can correct for it.</li>
+  <li><strong>Don't perturb the data you evaluate on</strong> unless production data will be perturbed the same way, or offline metrics won't match production.</li>
+  <li><strong>Correction</strong>: because the noise distribution or transition matrix is known, analysts can correct aggregate estimates (subtract the noise variance; invert the PRAM matrix). An attacker can't undo it for one individual.</li>
+</ul>
+<h4>From perturbation to differential privacy</h4>
+<p>Plain perturbation has <strong>no formal guarantee</strong>: if the noise is small compared with how much one person can change a value, it barely protects anyone, and nobody can say how much. Two forms become differentially private when calibrated properly:</p>
+<ul>
+  <li><strong>Laplace or Gaussian noise</strong> scaled to the query's <em>sensitivity</em> (the most one person can change the result) divided by ε. This is the mechanism behind BigQuery's differential privacy queries.</li>
+  <li><strong>Randomized response</strong> (category mapping) is <strong>local differential privacy</strong>: each person randomizes their own value before anyone collects it. For k categories, keeping the true value with probability p = e<sup>ε</sup> / (e<sup>ε</sup> + k − 1) and otherwise choosing uniformly among the others gives ε-local differential privacy. For a yes/no question with p = 0.75, ε = ln 3 ≈ 1.1.</li>
+</ul>
+<pre><code>-- BigQuery sketches (FARM_FINGERPRINT makes the "random" repeatable per row)
+-- Multiplicative noise, +/-5% uniform:
+salary * (1 + 0.05 * (2 * MOD(ABS(FARM_FINGERPRINT(CONCAT(id, 'k1'))), 1000000) / 1e6 - 1)) AS salary_noisy
+
+-- Random rounding to base 5 (round up with probability remainder / 5):
+CASE WHEN MOD(n, 5) = 0 THEN n
+     WHEN RAND() &lt; MOD(n, 5) / 5 THEN n - MOD(n, 5) + 5
+     ELSE n - MOD(n, 5) END AS n_rounded
+
+-- Random swap within region: pair each row with another row's income via shuffled row numbers
+-- (ROW_NUMBER() OVER (PARTITION BY region ORDER BY RAND()) joined back to the original order)</code></pre>
+<div class="note">Sensitive Data Protection has no generic "add noise" transformation; date shifting is its built-in perturbation. Apply noise, swapping, rounding and PRAM in your own preprocessing (BigQuery SQL, Dataflow or pandas), keep the parameters secret where needed, and record them in the data card so analysts can correct aggregates.</div>
+<div class="mn"><strong>Noise blurs values, swaps break links, rounding hides small counts, category mapping randomizes labels. Calibrate to sensitivity and ε for a real guarantee.</strong></div>
+
+<h4>Perturbation calculator</h4>
+<p>A synthetic table of 400 people (age, income correlated with age, region) is perturbed four ways. Watch which statistics survive: noise keeps the mean but weakens the correlation; swapping keeps the distribution exactly but weakens the correlation more; rounding keeps totals roughly; category mapping distorts the region counts, but inverting the known matrix recovers them.</p>
+<div class="card">
+  <div class="tool">
+    <label>Noise level (standard deviation as % of income's standard deviation)<input id="ptNoise" type="number" min="0" step="5" value="50"></label>
+    <label>Swap rate (% of rows whose income is swapped)<input id="ptSwap" type="number" min="0" max="100" step="5" value="50"></label>
+    <label>Rounding base for region counts<input id="ptBase" type="number" min="1" step="1" value="5"></label>
+    <label>Category mapping: keep probability p<input id="ptKeep" type="number" min="0.26" max="1" step="0.05" value="0.7"></label>
+    <label>Random seed<input id="ptSeed" type="number" min="1" step="1" value="7"></label>
+  </div>
+  <div class="outbox mono" id="ptOut"></div>
+</div>
 
 <h4 id="kanon">Measuring re-identification risk: k-anonymity and l-diversity</h4>
 <p>Removing names doesn't stop a <strong>linkage attack</strong>: joining your "anonymous" table to a public one (a voter roll, a social profile) on the quasi-identifiers. Latanya Sweeney showed that ZIP code, birth date and sex together uniquely identify about 87% of Americans, and used them to find the Massachusetts governor's medical record in a "de-identified" hospital release. k-anonymity and l-diversity measure how exposed a table is to this kind of attack.</p>
@@ -516,7 +566,7 @@ aiplatform.get_experiment_df()        # compare runs as a DataFrame</code></pre>
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">15. Practice quiz (32 questions)</h2>
+<h2 id="quiz">15. Practice quiz (35 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -594,7 +644,10 @@ const questions = [
   {"q":"After de-identification, every combination of age band, ZIP prefix and gender in a dataset is shared by at least 25 rows, but one group's rows all have the same diagnosis. Which property is missing?","opts":["k-anonymity","Format preservation","Referential integrity","l-diversity"],"a":3,"why":"k-anonymity holds (k = 25), but without diverse sensitive values within each group the diagnosis is still revealed."},
   {"q":"Fraud analysts must be able to recover the real card number for cases a model flags, while training data contains no real card numbers and schema validators still expect 16 digits. What fits?","opts":["Redaction","Format-preserving encryption with a key in Cloud KMS","An unkeyed SHA-256 hash","Bucketing"],"a":1,"why":"FPE is reversible with the key and keeps the length and format."},
   {"q":"A team removed names and patient IDs from a hospital dataset, but a researcher re-identified patients by joining on ZIP code, birth date and sex with a public voter list. Which property should have been measured and enforced before release?","opts":["Format preservation","k-anonymity on the quasi-identifiers (ZIP, birth date, sex)","CMEK on the dataset","Referential integrity"],"a":1,"why":"A linkage attack exploits unique quasi-identifier combinations; k-anonymity makes every combination shared by at least k rows."},
-  {"q":"Every equivalence class has at least 10 rows and 3 distinct diagnoses, yet one class is 90% cancer patients while the whole table is 5% cancer. Which stronger property addresses this?","opts":["t-closeness","A larger k","Redaction","Date shifting"],"a":0,"why":"t-closeness bounds how far each class's sensitive-value distribution can be from the overall distribution."}
+  {"q":"Every equivalence class has at least 10 rows and 3 distinct diagnoses, yet one class is 90% cancer patients while the whole table is 5% cancer. Which stronger property addresses this?","opts":["t-closeness","A larger k","Redaction","Date shifting"],"a":0,"why":"t-closeness bounds how far each class's sensitive-value distribution can be from the overall distribution."},
+  {"q":"A team must release a salary column whose overall distribution (exact values, mean and variance) must be preserved, while breaking the link between each salary and the rest of the record for many rows. Which perturbation fits best?","opts":["Additive Gaussian noise","Random rounding","Random swapping of salary values between records","Redaction"],"a":2,"why":"Swapping reuses the same values, so the column's distribution is unchanged, but swapped rows no longer link salary to the person."},
+  {"q":"A survey asks a sensitive yes/no question. Each respondent answers truthfully with probability 0.75 and otherwise gives the opposite answer, and the probabilities are published. What does this achieve?","opts":["k-anonymity with k = 4","Randomized response: local differential privacy, with population proportions still estimable by inverting the known probabilities","Format-preserving encryption","Exact individual answers for analysts"],"a":1,"why":"Randomized response (random category mapping) protects each answer at collection time while aggregates remain correctable."},
+  {"q":"After adding Gaussian noise to an income feature, a linear model's coefficient for income shrinks towards zero. Why?","opts":["The mean of income changed","Noise was added to the label","The model overfit","Noise acts as measurement error, which attenuates correlations and regression coefficients"],"a":3,"why":"Additive noise inflates variance without adding signal, so the estimated relationship weakens."}
 ];
 
 const scenarios = [
@@ -670,7 +723,13 @@ const cheat = [
   ["Linkage attack","Join on quasi-identifiers to an outside dataset to re-identify"],
   ["Homogeneity attack","Everyone in a class has the same sensitive value (fails l-diversity)"],
   ["k-map / delta-presence","SDP risk against a population estimate / probability a person is in the data"],
-  ["Suppression","Drop or blank rows in tiny equivalence classes"]
+  ["Suppression","Drop or blank rows in tiny equivalence classes"],
+  ["Random noise addition","x + e or x(1 + e): mean kept, variance up, correlations weakened"],
+  ["Random swap","Exchange a column's values between records: distribution kept, cross-column links broken"],
+  ["Random rounding","Round to base b up or down at random: unbiased, hides small counts"],
+  ["PRAM / random category mapping","Change categories by a known transition matrix; invert it for aggregates"],
+  ["Randomized response","Local differential privacy: epsilon = ln(p / q)"],
+  ["Attenuation","Noisy features shrink coefficients towards zero"]
 ];
 
 const cards = [
@@ -705,7 +764,11 @@ const cards = [
   ["Same-diagnosis group despite k = 25","Missing l-diversity"],
   ["Table's k equals…","The size of its smallest equivalence class"],
   ["k-anonymous but everyone in a class has HIV","Homogeneity attack: needs l-diversity"],
-  ["Class distribution far from overall","t-closeness"]
+  ["Class distribution far from overall","t-closeness"],
+  ["Keep the column's exact distribution, break links","Random swap"],
+  ["Hide small counts in a published table","Random rounding"],
+  ["Perturb categories but recover proportions","PRAM with a known transition matrix"],
+  ["Perturbation with a formal guarantee","Calibrated noise (DP) or randomized response (local DP)"]
 ];
 
 const examGotchas = [
@@ -909,6 +972,47 @@ function kanon() {
   $("kaOut").textContent = L.join("\n");
 }
 wire([[["kaRows", "kaAge", "kaZip", "kaGen", "kaK", "kaL"], kanon]]);
+
+function perturb() {
+  const mk = seed => () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const gauss = r => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+  const R = ["North", "South", "East", "West"], P = [0.4, 0.3, 0.2, 0.1], N = 400;
+  const d = mk(12345), age = [], inc = [], reg = [];
+  for (let i = 0; i < N; i++) {
+    const a = 22 + Math.floor(d() * 44); age.push(a);
+    inc.push(Math.round(20000 + 1200 * a + 15000 * gauss(d)));
+    const u = d(); let c = 0, s = P[0]; while (u > s && c < 3) { c++; s += P[c]; } reg.push(c);
+  }
+  const mean = x => x.reduce((a, b) => a + b, 0) / x.length;
+  const sd = x => { const m = mean(x); return Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / (x.length - 1)); };
+  const cor = (x, y) => { const mx = mean(x), my = mean(y); let n = 0, a = 0, b = 0; x.forEach((v, i) => { n += (v - mx) * (y[i] - my); a += (v - mx) ** 2; b += (y[i] - my) ** 2; }); return n / Math.sqrt(a * b); };
+  const nz = Math.max(0, num("ptNoise", 50)) / 100, sw = Math.min(100, Math.max(0, num("ptSwap", 50))) / 100;
+  const base = Math.max(1, Math.round(num("ptBase", 5))), p = Math.min(1, Math.max(0.26, num("ptKeep", 0.7))), r = mk(Math.round(num("ptSeed", 7)) * 7919);
+  const s0 = sd(inc), noisy = inc.map(v => Math.round(v + nz * s0 * gauss(r)));
+  const idx = []; for (let i = 0; i < N; i++) if (r() < sw) idx.push(i);
+  const pool = idx.map(i => inc[i]); for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  const swapped = inc.slice(); idx.forEach((i, k) => { swapped[i] = pool[k]; });
+  const k = (v, w) => (Math.round(v / 1000) + "k").padStart(w || 8);
+  const f2 = v => v.toFixed(2).padStart(8);
+  const L = ["INCOME (numeric)         mean      std dev   corr(age, income)",
+    "original             " + k(mean(inc)) + "  " + k(s0) + "  " + f2(cor(age, inc)),
+    "noise addition       " + k(mean(noisy)) + "  " + k(sd(noisy)) + "  " + f2(cor(age, noisy)) + "   mean kept; spread up; correlation weakened",
+    "random swap          " + k(mean(swapped)) + "  " + k(sd(swapped)) + "  " + f2(cor(age, swapped)) + "   same values exactly; link to age broken for the " + idx.length + " swapped rows", ""];
+  const t = [0, 0, 0, 0]; reg.forEach(c => t[c]++);
+  const rnd = t.map(n => { const m = n % base; if (!m) return n; return r() < m / base ? n - m + base : n - m; });
+  const q = (1 - p) / 3, obs = [0, 0, 0, 0];
+  reg.forEach(c => { if (r() < p) obs[c]++; else { let o = Math.floor(r() * 3); if (o >= c) o++; obs[o]++; } });
+  const est = obs.map(o => (o - q * N) / (p - q));
+  L.push("REGION (counts)   true   rounded (base " + base + ")   mapped (p = " + p + ")   corrected estimate");
+  R.forEach((name, i) => L.push(name.padEnd(16) + String(t[i]).padStart(5) + String(rnd[i]).padStart(12) + String(obs[i]).padStart(22) + est[i].toFixed(0).padStart(21)));
+  L.push("total".padEnd(16) + String(N).padStart(5) + String(rnd.reduce((a, b) => a + b, 0)).padStart(12) + String(N).padStart(22) + est.reduce((a, b) => a + b, 0).toFixed(0).padStart(21), "");
+  const eps = p >= 1 ? Infinity : Math.log(p / q);
+  L.push("Rounding: each count is off by less than " + base + " and is unbiased on average; the rounded counts needn't add up to the true total.");
+  L.push("Category mapping: observed = p x true + q x (others), with q = (1 - p) / 3 = " + q.toFixed(3) + ". Inverting the published matrix recovers the counts on average.");
+  L.push(eps === Infinity ? "p = 1 keeps every label: no privacy." : "As randomized response this is local differential privacy with epsilon = ln(p / q) = " + eps.toFixed(2) + " (lower p = more privacy, noisier estimates).");
+  $("ptOut").textContent = L.join("\n");
+}
+wire([[["ptNoise", "ptSwap", "ptBase", "ptKeep", "ptSeed"], perturb]]);
 </script>
 </body>
 </html>
