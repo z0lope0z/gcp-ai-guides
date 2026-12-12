@@ -81,7 +81,7 @@
 <main>
 <div class="topnav"><a href="index.html">← All Google Cloud AI guides</a><span class="dim">Section 6 · 6.1, 6.2</span></div>
 <h1>Security, responsible AI, explainability and monitoring</h1>
-<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), privacy-preserving training (differential privacy, DP-SGD, federated learning, TensorFlow Federated) and attacks (membership inference, sensitive property breach, poisoning), responsible AI and fairness, data cards, model cards and the Model Card Toolkit, the What-If Tool, detecting data bias and model bias in pipelines with the managed bias components, Explainable AI and the wider map of interpretability techniques (SHAP, LIME, permutation importance, PDP and ICE, Integrated Gradients, XRAI, Grad-CAM, surrogates, LIT), MinDiff and counterfactual logit pairing, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
+<p class="subtitle">Section 6: securing AI systems (Model Armor, safety filters, Sensitive Data Protection, VPC Service Controls), privacy-preserving training (differential privacy, DP-SGD, federated learning, secure aggregation, TensorFlow Federated), attacks (membership inference, sensitive property breach, poisoning), evaluation and adversarial testing, responsible AI and fairness, data cards, model cards and the Model Card Toolkit, the What-If Tool, detecting data bias and model bias in pipelines with the managed bias components, Explainable AI and the wider map of interpretability techniques (SHAP, LIME, permutation importance, PDP and ICE, Integrated Gradients, XRAI, Grad-CAM, surrogates, LIT), MinDiff and counterfactual logit pairing, and Model Monitoring for training-serving skew, drift, concept drift and attribution drift, plus monitoring gen AI in production. Includes a monitoring lab.</p>
 
 <nav class="toc card">
   <strong>Contents</strong>
@@ -97,7 +97,7 @@
     <li><a href="#flash">Flashcards (click to flip)</a></li>
     <li><a href="#examtraps">Exam gotchas: how wrong options are built</a></li>
     <li><a href="#traps">Common gotchas in one list</a></li>
-    <li><a href="#quiz">Practice quiz (72 questions)</a></li>
+    <li><a href="#quiz">Practice quiz (76 questions)</a></li>
   </ol>
 </nav>
 
@@ -179,6 +179,19 @@ model.fit(x_train, y_train, epochs=15, batch_size=256)
 </ul>
 <div class="warn">DP is not encryption and not de-identification. Sensitive Data Protection removes identifiers from the <em>data</em>; DP-SGD bounds what the <em>model</em> reveals. A question about a model memorizing or leaking individual records points to DP-SGD; a question about masking PII in a table points to Sensitive Data Protection.</div>
 
+<h4 id="dpdetails">Differential privacy: the details that come up</h4>
+<table>
+  <tr><th>Concept</th><th>Meaning</th><th>Example</th></tr>
+  <tr><td><strong>Central DP</strong></td><td>A trusted curator holds the raw data and adds noise to the output (a statistic or a model)</td><td>DP-SGD on your own servers; BigQuery differential privacy queries</td></tr>
+  <tr><td><strong>Local DP</strong></td><td>Each person randomizes their own data before it leaves them, so nobody, including the collector, needs to be trusted</td><td>Randomized response; telemetry collected from browsers or phones. It needs far more data for the same accuracy</td></tr>
+  <tr><td><strong>Distributed DP</strong></td><td>Each client adds a little noise and secure aggregation sums the updates; only the sum, with enough total noise, is visible</td><td>Federated learning with secure aggregation and DP</td></tr>
+  <tr><td><strong>Record-level vs user-level</strong></td><td>Protect one row, or everything one person contributed (which may be many rows or a whole device)</td><td>DP-SGD usually protects examples; DP-FedAvg protects users. User-level is the stronger, usually intended, guarantee</td></tr>
+  <tr><td><strong>Sensitivity</strong></td><td>The most one unit of privacy can change a result. Noise is scaled to sensitivity ÷ ε</td><td>A count has sensitivity 1; a sum of salaries needs each salary capped (clamped) first</td></tr>
+  <tr><td><strong>Composition</strong></td><td>Privacy losses add up across queries, epochs and releases. Accountants (moments, Rényi DP) track the total tightly</td><td>Ten queries at ε = 1 cost at most ε = 10 together</td></tr>
+  <tr><td><strong>Post-processing</strong></td><td>Anything computed from a DP output stays DP at the same ε</td><td>Fine-tuning, thresholding or publishing a DP-trained model's predictions doesn't weaken the guarantee</td></tr>
+</table>
+<div class="key">DP is the only technique on this page whose guarantee holds <strong>whatever the attacker already knows</strong>, and composes across releases. That's why it's the answer when a question asks for a formal or provable guarantee.</div>
+
 <h4>Federated learning</h4>
 <p><strong>Federated learning</strong> trains one shared model across many devices or organizations <em>without moving their raw data</em>. The model travels to the data, and only model updates come back. Google introduced it for Gboard next-word prediction on Android phones.</p>
 <pre><code>Federated averaging (FedAvg), repeated for many rounds:
@@ -207,6 +220,47 @@ model.fit(x_train, y_train, epochs=15, batch_size=256)
   <li><strong>Tools</strong>: TensorFlow Federated (TFF) for research and simulation, Flower (framework-agnostic), and NVIDIA FLARE (common for cross-silo healthcare).</li>
   <li><strong>On Google Cloud</strong>: there isn't a one-click managed federated training service in Agent Platform. Google publishes a reference architecture for federated learning on <strong>GKE</strong> (isolated, per-tenant workloads for cross-silo and cross-device). When several organizations must compute together on sensitive data inside a trusted, attested environment, <strong>Confidential Space</strong> (Confidential Computing) is the related option.</li>
 </ul>
+
+<h4 id="secagg">Secure aggregation</h4>
+<p><strong>Secure aggregation</strong> (SecAgg; Bonawitz et al., Google, 2017) is a cryptographic protocol that lets the server learn the <strong>sum</strong> of many clients' updates without ever seeing any single client's update. It is what makes "the server can't inspect your gradients" true in federated learning.</p>
+<pre><code>Pairwise masking, the core idea (3 clients shown):
+  1. Every pair of clients agrees on a shared random mask (by key exchange); the server never learns it
+       A and B share m_AB,  A and C share m_AC,  B and C share m_BC
+  2. Each client adds the masks it shares with "higher" clients and subtracts those with "lower" ones:
+       A sends  x_A + m_AB + m_AC
+       B sends  x_B - m_AB + m_BC
+       C sends  x_C - m_AC - m_BC
+     Each upload looks like random noise on its own
+  3. The server adds the uploads: every mask appears once with + and once with -, so they cancel
+       sum = x_A + x_B + x_C
+  4. Dropouts: masks are also secret-shared among the clients, so if a client disappears mid-round
+     the survivors can help remove its masks. A minimum number of clients must take part.</code></pre>
+<table>
+  <tr><th>Secure aggregation protects</th><th>It does not protect</th></tr>
+  <tr><td>Each client's individual update from the server and from eavesdroppers</td><td>The <strong>sum itself</strong>: the aggregate model can still memorize. Add DP (distributed or central) for that</td></tr>
+  <tr><td>Against gradient-leakage and property attacks run on one client's update</td><td>Against <strong>poisoning</strong>: hiding individual updates also hides malicious ones, so the server can't inspect or drop outliers. Use update clipping on clients, norm checks built into the protocol, and DP to bound each client's influence</td></tr>
+  <tr><td>Even if the server is curious (honest but curious)</td><td>Small rounds: with very few clients, the sum reveals a lot. Protocols enforce a minimum cohort size</td></tr>
+</table>
+<ul>
+  <li><strong>Cost</strong>: extra communication and computation per round, which grows with the number of clients. Production systems group clients to keep this manageable.</li>
+  <li><strong>Distributed DP</strong>: each client adds a small amount of noise before masking. No single client's noise is enough on its own, but the sum carries enough noise for a DP guarantee, without trusting the server to add it.</li>
+  <li><strong>In TensorFlow Federated</strong>, secure summation is an aggregator (<code>tff.aggregators.SecureSumFactory</code>) that you compose with clipping and DP aggregators.</li>
+  <li>Related but different: <strong>homomorphic encryption</strong> computes on encrypted values; <strong>secure multi-party computation</strong> generalizes this to arbitrary functions; <strong>Confidential Computing</strong> uses hardware enclaves instead of cryptographic masking.</li>
+</ul>
+<div class="mn"><strong>Secure aggregation hides each update; DP hides each person in the sum; clipping limits each client's push.</strong></div>
+
+<h4>Secure aggregation demo: masks that cancel</h4>
+<p>Three clients each hold one number (think of it as one weight of their model update). Each pair shares a random mask. Each upload looks random, but the masks cancel in the sum. Tick "client C drops out" to see why the protocol needs a recovery step.</p>
+<div class="card">
+  <div class="tool">
+    <label>Client A's value<input id="saA" type="number" step="0.1" value="0.42"></label>
+    <label>Client B's value<input id="saB" type="number" step="0.1" value="-0.15"></label>
+    <label>Client C's value<input id="saC" type="number" step="0.1" value="0.30"></label>
+    <label>Mask seed (pairwise keys)<input id="saSeed" type="number" min="1" step="1" value="11"></label>
+    <label>Client C<select id="saDrop"><option value="no">takes part</option><option value="yes">drops out after masking</option></select></label>
+  </div>
+  <div class="outbox mono" id="saOut"></div>
+</div>
 
 <h4 id="tff">TensorFlow Federated (TFF)</h4>
 <p><strong>TensorFlow Federated</strong> is Google's open-source framework for experimenting with federated learning and other computations on decentralized data. Its main use is <strong>research and simulation</strong>: you simulate many clients on one machine or a cluster, using datasets that are already split by client, and test algorithms, aggregators and privacy settings before building a real deployment. It isn't an on-device runtime for phones.</p>
@@ -307,6 +361,34 @@ def mean_reading(readings):
   </div>
   <div class="outbox mono" id="miOutBox"></div>
 </div>
+
+<h4 id="advtest">Evaluation and adversarial testing</h4>
+<p>Ordinary evaluation asks "how good is the model on typical data?" <strong>Adversarial testing</strong> asks "what happens when someone, or something unusual, tries to make it fail?" Privacy, robustness, fairness and safety all need it, because average metrics on a clean test set hide exactly these failures.</p>
+<table>
+  <tr><th>What you test</th><th>How</th><th>Tools and signals</th></tr>
+  <tr><td><strong>Privacy leakage</strong></td><td>Membership inference audits on training vs held-out data; <em>canary</em> tests (insert unique fake secrets such as "my PIN is 3817" into training data and measure how readily the model reproduces them, the "exposure" metric); training-data extraction prompts for language models; probes that predict sensitive attributes from embeddings</td><td>TensorFlow Privacy membership inference test (AUC, attacker advantage per slice); canary exposure; DP's ε as the upper bound</td></tr>
+  <tr><td><strong>Robustness to adversarial examples</strong></td><td>Small, deliberately crafted input changes that flip predictions: gradient attacks such as FGSM (one step) and PGD (many steps) for images and tabular models; typos, synonyms and paraphrases for text</td><td>Robust accuracy under a perturbation budget; Adversarial Robustness Toolbox, CleverHans; defences such as adversarial training (TensorFlow's Neural Structured Learning includes adversarial regularization)</td></tr>
+  <tr><td><strong>Robustness to shift and edge cases</strong></td><td>Corrupted inputs (noise, blur, missing fields), out-of-range values, new categories, data from a later period or another region</td><td>Per-slice metrics, TFDV anomaly checks, stress-test sets</td></tr>
+  <tr><td><strong>Fairness</strong></td><td>Counterfactual tests (swap an identity term and compare), per-group error rates, intersectional slices</td><td>What-If Tool, LIT counterfactuals, Fairness Indicators, the managed bias components</td></tr>
+  <tr><td><strong>Gen AI safety</strong></td><td>Adversarial prompt sets and red-teaming: jailbreaks, prompt injection (direct and through documents or tools), harmful requests, PII extraction</td><td>Gen AI evaluation service safety metrics, Model Armor, safety filter block rates; see <a href="llm-evaluation.html#safetyeval">safety evaluation and red-teaming</a></td></tr>
+  <tr><td><strong>Integrity</strong></td><td>Backdoor trigger tests; evaluation on a curated, trusted holdout that attackers can't write to</td><td>Clean-holdout metrics, trigger success rate</td></tr>
+</table>
+<h4>A repeatable adversarial testing workflow</h4>
+<ol>
+  <li><strong>Define what failure means</strong>: the product policies (what the model must never do), the privacy requirements and the use cases. You can't test against an undefined policy.</li>
+  <li><strong>Build adversarial test sets</strong>: include <em>explicit</em> attacks (openly harmful or hostile inputs) and <em>implicit</em> ones (innocent-looking inputs that still lead to harm, such as sensitive topics or identity terms in neutral sentences). Make them diverse in topic, wording, length, language and user group. Seed them with real incidents and expand with synthetic generation.</li>
+  <li><strong>Generate outputs</strong> from the exact model, prompts, filters and tools that will ship.</li>
+  <li><strong>Annotate</strong> with policy-trained human raters, plus auto-raters and safety classifiers for scale. Check that raters agree with each other.</li>
+  <li><strong>Report and mitigate</strong>: failure rates per policy and per slice, then fix (data, tuning, filters, Model Armor templates, system instructions, tool permissions, DP for leakage) and <strong>re-run the same sets</strong> to confirm the fix and catch regressions.</li>
+  <li><strong>Automate it</strong>: keep the adversarial sets as a gate in the pipeline next to accuracy thresholds, and refresh them as new attacks appear.</li>
+</ol>
+<table>
+  <tr><th></th><th>Adversarial testing</th><th>Red-teaming</th></tr>
+  <tr><td>Style</td><td>Systematic: curated datasets, repeatable, measured over time</td><td>Exploratory: experts improvising attacks to find unknown failure modes</td></tr>
+  <tr><td>Output</td><td>Failure rates you can track and gate on</td><td>New failure types, which then become adversarial test cases</td></tr>
+</table>
+<div class="warn">A strong score on the ordinary test set says nothing about leakage, adversarial robustness or misuse. When a question asks how to show a model is safe or private <em>before launch</em>, the answer includes targeted tests: membership inference or canary audits for privacy, adversarial sets and red-teaming for safety, per-slice and counterfactual tests for fairness.</div>
+<div class="mn"><strong>Define the failure, build attacks (explicit and implicit), run the real system, rate, fix, re-run, automate.</strong></div>
 
 <h4>Which privacy technique?</h4>
 <table>
@@ -1245,7 +1327,7 @@ details.smp .smp-read { margin:0 14px 12px; }
 </ol></div>
 
 <!-- ============================================================ -->
-<h2 id="quiz">12. Practice quiz (72 questions)</h2>
+<h2 id="quiz">12. Practice quiz (76 questions)</h2>
 <div id="score">Score: 0 / 0</div>
 <div class="quiz" id="quizRoot"></div>
 <button id="resetBtn">Reset quiz</button>
@@ -1378,7 +1460,11 @@ const questions = [
   {"q":"A research team wants to compare federated averaging settings, client counts per round and a differentially private aggregator on a dataset already partitioned by user, before building any production system. Which tool is designed for this?","opts":["TensorFlow Federated simulation with tff.learning","TensorFlow Serving","Cloud Composer","TensorFlow Data Validation"],"a":0,"why":"TFF simulates many clients and lets you plug in aggregators such as DP or robust aggregation."},
   {"q":"A model returns full probability vectors and has 99% training accuracy but 82% test accuracy. An auditor can tell with high accuracy whether a given patient's record was used in training. Which attack is this, and what reduces it most directly?","opts":["Model poisoning; robust aggregation","Prompt injection; Model Armor","Membership inference; reduce overfitting and train with DP-SGD, and return labels or rounded scores","Data exfiltration; VPC Service Controls"],"a":2,"why":"Membership inference exploits the confidence gap between members and non-members, which overfitting widens."},
   {"q":"Researchers show that from a speech model's parameters they can estimate the share of female speakers in its private training set, which the company considers confidential. What kind of attack is this?","opts":["Backdoor poisoning","Sensitive property breach (property inference)","Training-serving skew","Membership inference"],"a":1,"why":"Property inference learns a global property of the training data rather than whether one record was present."},
-  {"q":"In a cross-device federated learning system, one client sends very large, crafted updates that plant a backdoor in the global model. Which defences fit best?","opts":["Encrypt the training data at rest","Increase the learning rate","Use a larger model","Clip client update norms, use robust aggregation (median or trimmed mean) and add differential privacy"],"a":3,"why":"Model poisoning is limited by bounding and robustly combining each client's contribution."}
+  {"q":"In a cross-device federated learning system, one client sends very large, crafted updates that plant a backdoor in the global model. Which defences fit best?","opts":["Encrypt the training data at rest","Increase the learning rate","Use a larger model","Clip client update norms, use robust aggregation (median or trimmed mean) and add differential privacy"],"a":3,"why":"Model poisoning is limited by bounding and robustly combining each client's contribution."},
+  {"q":"In a federated learning system, the requirement is that the server must never see any individual device's model update, only the combination of many. Which technique provides this?","opts":["Secure aggregation","Model Armor","CMEK","Pipeline caching"],"a":0,"why":"Secure aggregation uses cancelling pairwise masks so the server learns only the sum of updates."},
+  {"q":"A team adds secure aggregation to federated training and concludes the final model can't leak any user's data. What's missing?","opts":["Nothing; secure aggregation covers it","Differential privacy: secure aggregation hides individual updates, but the aggregate model can still memorize","A larger cohort makes leakage impossible","Encryption at rest"],"a":1,"why":"SecAgg protects updates in transit to the server, not what the trained model reveals."},
+  {"q":"Before launching a language model fine-tuned on customer emails, a team inserts unique fake secrets into the training data and measures how easily the model reproduces them. What is this?","opts":["Training-serving skew analysis","Data validation","A canary (exposure) test for memorization, part of privacy adversarial testing","A fairness audit"],"a":2,"why":"Canaries measure memorization directly: if the model reproduces them, it can reproduce real secrets too."},
+  {"q":"A team wants repeatable evidence that a chatbot's safety mitigations work and haven't regressed with each release. Which approach fits best?","opts":["One-off red-team session before launch only","Measuring accuracy on the standard test set","Raising the safety filter threshold to block everything","Curated adversarial test sets (explicit and implicit attacks) rated against policies, run as a pipeline gate on every release"],"a":3,"why":"Systematic adversarial testing gives trackable failure rates; red-teaming discovers new cases to add to the sets."}
 ];
 
 const scenarios = [
@@ -1522,7 +1608,17 @@ const cheat = [
   ["Attribute inference","Infer one person's sensitive attribute using the model"],
   ["Data poisoning","Malicious or mislabelled training examples, including backdoor triggers"],
   ["Model poisoning","Malicious federated client updates"],
-  ["Robust aggregation","Median, trimmed mean or Krum to resist poisoned updates"]
+  ["Robust aggregation","Median, trimmed mean or Krum to resist poisoned updates"],
+  ["Secure aggregation (SecAgg)","Pairwise masks cancel; server learns only the sum of client updates"],
+  ["Distributed DP","Clients add small noise; the securely aggregated sum carries enough for DP"],
+  ["Central vs local DP","Trusted curator adds noise / each person randomizes their own data"],
+  ["User-level vs record-level DP","Protect everything a person contributed / one row"],
+  ["Composition / post-processing","Privacy losses add up / outputs of DP results stay DP"],
+  ["Canary exposure test","Insert fake secrets in training data and measure memorization"],
+  ["Adversarial examples (FGSM, PGD)","Crafted small perturbations that flip predictions"],
+  ["Adversarial training","Train on adversarial examples to improve robustness"],
+  ["Explicit vs implicit adversarial inputs","Openly hostile vs innocent-looking but harmful"],
+  ["Adversarial testing vs red-teaming","Systematic, repeatable sets vs exploratory expert attacks"]
 ];
 
 const cards = [
@@ -1601,7 +1697,12 @@ const cards = [
   ["What property does the training data have?","Sensitive property breach / property inference"],
   ["Malicious federated client updates","Model poisoning: clip, robust aggregation, DP"],
   ["Simulate federated learning in research","TensorFlow Federated"],
-  ["Overfitting makes which attack easier?","Membership inference"]
+  ["Overfitting makes which attack easier?","Membership inference"],
+  ["Server sees only the sum of updates","Secure aggregation"],
+  ["Secure aggregation doesn't stop…","The aggregate leaking (add DP) or poisoning (add clipping)"],
+  ["DP where nobody is trusted","Local DP"],
+  ["Test memorization directly","Canary exposure test"],
+  ["Repeatable safety evidence each release","Adversarial test sets as a pipeline gate"]
 ];
 
 const examGotchas = [
@@ -1640,7 +1741,9 @@ const drill = [
   {"s":"Regulation forbids patient records leaving each clinic, but a shared model is needed.","o":"Train with federated learning, sending only model updates to the aggregator.","ok":true,"why":"The raw records stay at each clinic; only updates are aggregated."},
   {"s":"The trained model must not reveal whether any individual was in the training data.","o":"Strip names and IDs with Sensitive Data Protection and train normally.","ok":false,"why":"De-identification protects the table, not the model; models can still memorize rare records. Use DP-SGD for a formal guarantee."},
   {"s":"A model must not reveal whether particular patients were in its training data.","o":"Encrypt the training bucket with CMEK.","ok":false,"why":"Encryption protects stored data, not what the model reveals through its predictions. Reduce overfitting, use DP-SGD and limit exposed scores."},
-  {"s":"Some federated clients may be malicious and try to plant a backdoor.","o":"Clip each client's update and aggregate with a trimmed mean or median.","ok":true,"why":"Bounding and robustly combining updates limits any one client's influence."}
+  {"s":"Some federated clients may be malicious and try to plant a backdoor.","o":"Clip each client's update and aggregate with a trimmed mean or median.","ok":true,"why":"Bounding and robustly combining updates limits any one client's influence."},
+  {"s":"Federated updates must stay hidden from the server, and the final model must not reveal any one user.","o":"Use secure aggregation together with differential privacy.","ok":true,"why":"SecAgg hides individual updates; DP bounds what the aggregate reveals about any user."},
+  {"s":"Show before launch that a model fine-tuned on support emails doesn't memorize customer secrets.","o":"Report accuracy on the held-out test set.","ok":false,"why":"Accuracy says nothing about memorization. Run canary exposure tests, extraction prompts or a membership inference audit."}
 ];
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -1708,6 +1811,7 @@ if (pk) picks.forEach(([q, t, w, n]) => {
   pk.appendChild(b);
 });
 const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) && v >= 0 ? v : d; };
+const snum = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) ? v : d; };
 const pct = x => isFinite(x) ? (100 * x).toFixed(1) + "%" : "n/a";
 function wire(list) { list.forEach(([ids, f]) => { ids.forEach(id => { $(id).addEventListener("input", f); $(id).addEventListener("change", f); }); f(); }); }
 const biasIds = ["b1tp", "b1fn", "b1fp", "b1tn", "b2tp", "b2fn", "b2fp", "b2tn"];
@@ -1800,7 +1904,7 @@ wire([[["shW", "shI", "shX", "shB"], shapCalc]]);
 wire([[["rN", "rA0", "rF0", "rF1", "rGa0", "rGb0", "rGa1", "rGb1", "rA1"], remCalc]]);
 function dpCalc() {
   const g = $("dpG").value.split(",").map(x => parseFloat(x)).filter(v => isFinite(v));
-  const C = Math.max(0.01, num("dpC", 1)), S = Math.max(0, num("dpS", 0)), z = num("dpZ", 0);
+  const C = Math.max(0.01, num("dpC", 1)), S = Math.max(0, num("dpS", 0)), z = snum("dpZ", 0);
   if (!g.length) { $("dpOut").textContent = "Enter at least one gradient value."; return; }
   const B = g.length, f = v => (v >= 0 ? " " : "") + v.toFixed(3);
   const clip = g.map(v => v * Math.min(1, C / Math.abs(v || 1e-12)));
@@ -1845,6 +1949,33 @@ function miCalc() {
   $("miOutBox").textContent = L.join("\n");
 }
 wire([[["miIn", "miOut", "miSd"], miCalc]]);
+function saCalc() {
+  const x = [snum("saA", 0), snum("saB", 0), snum("saC", 0)], drop = $("saDrop").value === "yes";
+  let seed = Math.max(1, Math.round(num("saSeed", 11))) * 2654435761 >>> 0;
+  const r = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const m = { AB: (r() * 2 - 1) * 50, AC: (r() * 2 - 1) * 50, BC: (r() * 2 - 1) * 50 };
+  const up = [x[0] + m.AB + m.AC, x[1] - m.AB + m.BC, x[2] - m.AC - m.BC];
+  const f = v => (v >= 0 ? "+" : "") + v.toFixed(3);
+  const L = ["Pairwise masks (known only to each pair):  m_AB " + f(m.AB) + "   m_AC " + f(m.AC) + "   m_BC " + f(m.BC), "",
+    "client  true value   upload the server sees",
+    "  A     " + f(x[0]).padEnd(11) + f(up[0]) + "   = x_A + m_AB + m_AC",
+    "  B     " + f(x[1]).padEnd(11) + f(up[1]) + "   = x_B - m_AB + m_BC",
+    drop ? "  C     " + f(x[2]).padEnd(11) + "(never arrives)" : "  C     " + f(x[2]).padEnd(11) + f(up[2]) + "   = x_C - m_AC - m_BC", ""];
+  const trueSum = x[0] + x[1] + x[2];
+  if (!drop) {
+    const s = up[0] + up[1] + up[2];
+    L.push("Server adds the uploads:  " + f(s) + "   true sum: " + f(trueSum) + "   (masks cancel)",
+      "Each upload alone is dominated by masks, so it reveals almost nothing about that client's value.");
+  } else {
+    const s = up[0] + up[1];
+    L.push("Server adds A + B only:   " + f(s) + "   but x_A + x_B = " + f(x[0] + x[1]),
+      "Leftover masks m_AC + m_BC = " + f(m.AC + m.BC) + " don't cancel (C's opposite-sign copies never arrived), so the sum is garbage.",
+      "Recovery: A and B send their secret shares of C's mask keys; the server rebuilds m_AC and m_BC, removes them",
+      "and gets x_A + x_B = " + f(x[0] + x[1]) + " without learning either value on its own.");
+  }
+  $("saOut").textContent = L.join("\n");
+}
+wire([[["saA", "saB", "saC", "saSeed", "saDrop"], saCalc]]);
 const GAL = (() => {
   const C = { bg: "#17161f", panel: "#262537", panel2: "#2e2d42", line: "#3e3c58", text: "#ece9f5", muted: "#aeaac6", green: "#b5e08f", red: "#f5aab4", blue: "#a7c8f9", amber: "#f8d3a4", purple: "#d4bdf5", teal: "#a6e7d9" };
   const SANS = "-apple-system,Segoe UI,Roboto,sans-serif", MONO = "ui-monospace,Menlo,monospace";
